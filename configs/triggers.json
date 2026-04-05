@@ -1,0 +1,26 @@
+[
+  {
+    "camera_indices": [],
+    "dio_debounce_ms": 10,
+    "dio_edge": "rising",
+    "dio_port": "",
+    "dio_prereq_channels": [
+      0,
+      1
+    ],
+    "dio_protocol": "advantech_usb",
+    "dio_trigger_channels": [
+      2
+    ],
+    "dist_baudrate": 9600,
+    "dist_direction": "any",
+    "dist_port": "",
+    "dist_protocol": "serial",
+    "dist_threshold_mm": 0.0,
+    "dist_window_mm": 5.0,
+    "enabled": true,
+    "id": "t1",
+    "name": "DIO테스트",
+    "type": "dio"
+  }
+]

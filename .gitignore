@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# 가상환경
+.venv/
+venv/
+env/
+
+# 로그 / DB
+logs/
+history/*.db
+*.log
+
+# 모델 가중치 (용량 큼)
+*.pt
+*.pth
+*.onnx
+*.mlpackage/
+
+# macOS
+.DS_Store
+.AppleDouble
+
+# VSCode
+.vscode/settings.json
+.vscode/launch.json
+
+# 임시 파일
+*.swp
+*.swo
+/tmp/

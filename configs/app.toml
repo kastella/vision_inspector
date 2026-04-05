@@ -1,0 +1,20 @@
+active_recipe = "새_차종_"
+language = "ko"
+log_level = "INFO"
+
+[socket]
+host = "192.168.1.100"
+port = 5555
+protocol = "tcp"
+enabled = true
+reconnect_interval_ms = 3000
+
+[database]
+path = "history/inspection.db"
+image_dir = "history/images"
+max_days = 90
+
+[pipeline]
+id_camera_index = -1
+id_method = "ocr"
+id_roi = []

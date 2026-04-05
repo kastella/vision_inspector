@@ -1,0 +1,39 @@
+# Vision Inspector 의존성
+# 설치: pip install -r requirements.txt
+
+# 핵심
+PySide6>=6.6.0
+opencv-python>=4.9.0
+numpy>=1.26.0
+Pillow>=10.0.0
+
+# ONNX 추론 (Win: DirectML / Mac: CoreML 자동 선택)
+onnxruntime>=1.17.0
+
+# OCR
+paddlepaddle>=2.6.0
+paddleocr>=2.7.0
+# easyocr>=1.7.0  # 대안
+
+# 데이터베이스
+SQLAlchemy>=2.0.0
+
+# 설정 파일 (TOML 쓰기)
+tomli-w>=1.0.0
+# Python 3.11+ 은 tomllib 내장
+
+# 소켓 통신
+pyzmq>=25.0.0
+
+# 통계 / SPC
+scipy>=1.12.0
+pandas>=2.0.0
+
+# Excel 출력
+openpyxl>=3.1.0
+
+# Basler 카메라 (선택 — 없으면 더미 카메라로 동작)
+# pypylon>=3.0.0
+
+# 빌드 (배포 시)
+# nuitka>=2.0.0

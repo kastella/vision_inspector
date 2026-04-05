@@ -1,0 +1,41 @@
+[
+  {
+    "id": "A1B2-3456",
+    "model": "G80",
+    "year": 2025,
+    "variant": "DOOR_TRIM_LH",
+    "color": "BLACK",
+    "measurements": {
+      "M1": 48.0,
+      "M2": 32.0,
+      "M3": 22.0
+    },
+    "required_classes": ["BOLT_L", "BOLT_R", "CLIP"]
+  },
+  {
+    "id": "A1B2-3457",
+    "model": "G80",
+    "year": 2025,
+    "variant": "DOOR_TRIM_RH",
+    "color": "BLACK",
+    "measurements": {
+      "M1": 48.2,
+      "M2": 32.1,
+      "M3": 22.0
+    },
+    "required_classes": ["BOLT_L", "BOLT_R", "CLIP"]
+  },
+  {
+    "id": "C3D4-7890",
+    "model": "GV80",
+    "year": 2025,
+    "variant": "DOOR_TRIM_LH",
+    "color": "BEIGE",
+    "measurements": {
+      "M1": 52.0,
+      "M2": 35.0,
+      "M3": 24.0
+    },
+    "required_classes": ["BOLT_L", "BOLT_R", "CLIP", "HOOK"]
+  }
+]

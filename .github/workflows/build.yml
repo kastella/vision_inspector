@@ -1,0 +1,39 @@
+name: Build Win + Mac
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build-mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install deps
+        run: pip install -r requirements.txt nuitka
+      - name: Build
+        run: python scripts/build.py --platform mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VisionInspector-mac
+          path: dist/mac/
+
+  build-win:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install deps
+        run: pip install -r requirements.txt nuitka
+      - name: Build
+        run: python scripts/build.py --platform win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VisionInspector-win
+          path: dist/win/

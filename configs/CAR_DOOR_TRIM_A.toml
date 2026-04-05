@@ -1,0 +1,328 @@
+name = "CAR_DOOR_TRIM_A"
+description = "도어 트림 형상/OCR/치수 검사"
+px_per_mm = [
+    40.0,
+    40.0,
+    38.5,
+]
+
+[[cameras]]
+serial = ""
+label = "CAM1-전면"
+exposure_us = 10000.0
+gain_db = 0.0
+width = 1920
+height = 1080
+offset_x = 0
+offset_y = 0
+trigger_mode = "software"
+enabled = true
+use_inference = true
+use_measurement = false
+use_ocr = false
+focal_length_mm = 0.0
+sensor_width_mm = 0.0
+working_distance_mm = 0.0
+px_per_mm = 0.0
+
+[[cameras]]
+serial = ""
+label = "CAM2-측면"
+exposure_us = 8000.0
+gain_db = 1.0
+width = 1920
+height = 1080
+offset_x = 0
+offset_y = 0
+trigger_mode = "software"
+enabled = true
+use_inference = false
+use_measurement = false
+use_ocr = false
+focal_length_mm = 0.0
+sensor_width_mm = 0.0
+working_distance_mm = 0.0
+px_per_mm = 0.0
+
+[[cameras]]
+serial = ""
+label = "CAM3-하단"
+exposure_us = 10000.0
+gain_db = 0.0
+width = 1920
+height = 1080
+offset_x = 0
+offset_y = 0
+trigger_mode = "software"
+enabled = true
+use_inference = false
+use_measurement = false
+use_ocr = false
+focal_length_mm = 0.0
+sensor_width_mm = 0.0
+working_distance_mm = 0.0
+px_per_mm = 0.0
+
+[[cameras]]
+serial = ""
+label = "CAM4"
+exposure_us = 10000.0
+gain_db = 0.0
+width = 1920
+height = 1080
+offset_x = 0
+offset_y = 0
+trigger_mode = "software"
+enabled = true
+use_inference = false
+use_measurement = false
+use_ocr = false
+focal_length_mm = 0.0
+sensor_width_mm = 0.0
+working_distance_mm = 0.0
+px_per_mm = 0.0
+
+[[inferences]]
+engine = "yolo"
+model_path = "/Users/ms_c/runs/classify/runs/train/exp4/weights/best.onnx"
+confidence_threshold = 0.6
+iou_threshold = 0.45
+device = "auto"
+roi = []
+ok_classes = []
+px_per_mm = 1.0
+
+[[inferences]]
+engine = "yolo"
+model_path = "/Users/ms_c/runs/classify/runs/train/exp4/weights/best.onnx"
+confidence_threshold = 0.6
+iou_threshold = 0.45
+device = "auto"
+roi = []
+ok_classes = []
+px_per_mm = 1.0
+
+[[inferences]]
+engine = "yolo"
+model_path = "/Users/ms_c/runs/classify/runs/train/exp4/weights/best.onnx"
+confidence_threshold = 0.6
+iou_threshold = 0.45
+device = "auto"
+roi = []
+ok_classes = []
+px_per_mm = 1.0
+
+[[inferences]]
+engine = "yolo"
+model_path = "/Users/ms_c/runs/classify/runs/train/exp4/weights/best.onnx"
+confidence_threshold = 0.6
+iou_threshold = 0.45
+device = "auto"
+roi = []
+ok_classes = []
+px_per_mm = 1.0
+
+[[tools]]
+id = "T1"
+name = "툴1"
+camera_index = 0
+engine = "caliper"
+model_path = ""
+ok_classes = [
+    "threshold1=50",
+    "threshold2=150",
+    "nominal=10.0",
+    "upper=0.5",
+    "lower=0.5",
+    "subpixel=1",
+]
+spec_key = ""
+confidence_threshold = 0.6
+iou_threshold = 0.45
+device = "auto"
+roi = [
+    50,
+    1318,
+    2093,
+    1120,
+]
+
+[[tools]]
+id = "T2"
+name = "툴2"
+camera_index = 0
+engine = "yolo"
+model_path = ""
+ok_classes = []
+spec_key = ""
+confidence_threshold = 0.6
+iou_threshold = 0.45
+device = "auto"
+roi = []
+
+[[tools]]
+id = "T3"
+name = "툴3"
+camera_index = 0
+engine = "yolo"
+model_path = ""
+ok_classes = []
+spec_key = ""
+confidence_threshold = 0.6
+iou_threshold = 0.45
+device = "auto"
+roi = []
+
+[[tools]]
+id = "T4"
+name = "툴4"
+camera_index = 0
+engine = "yolo"
+model_path = ""
+ok_classes = []
+spec_key = ""
+confidence_threshold = 0.6
+iou_threshold = 0.45
+device = "auto"
+roi = []
+
+[[measurements]]
+id = "M1"
+name = "가로 폭"
+type = "caliper"
+camera_index = 0
+p1 = [
+    200,
+    540,
+]
+p2 = [
+    1720,
+    540,
+]
+center = [
+    0,
+    0,
+]
+radius_px = 0.0
+p_vertex = [
+    0,
+    0,
+]
+p_arm1 = [
+    0,
+    0,
+]
+p_arm2 = [
+    0,
+    0,
+]
+nominal_mm = 48.0
+upper_tol = 0.5
+lower_tol = 0.5
+spc_enabled = true
+spc_subgroup = 5
+edge_threshold1 = 50
+edge_threshold2 = 150
+subpixel = true
+
+[[measurements]]
+id = "M2"
+name = "세로 높이"
+type = "caliper"
+camera_index = 0
+p1 = [
+    960,
+    100,
+]
+p2 = [
+    960,
+    980,
+]
+center = [
+    0,
+    0,
+]
+radius_px = 0.0
+p_vertex = [
+    0,
+    0,
+]
+p_arm1 = [
+    0,
+    0,
+]
+p_arm2 = [
+    0,
+    0,
+]
+nominal_mm = 32.0
+upper_tol = 0.3
+lower_tol = 0.3
+spc_enabled = true
+spc_subgroup = 5
+edge_threshold1 = 50
+edge_threshold2 = 150
+subpixel = true
+
+[[measurements]]
+id = "M3"
+name = "홀 직경"
+type = "circle"
+camera_index = 2
+p1 = [
+    0,
+    0,
+]
+p2 = [
+    0,
+    0,
+]
+center = [
+    960,
+    540,
+]
+radius_px = 215.0
+p_vertex = [
+    0,
+    0,
+]
+p_arm1 = [
+    0,
+    0,
+]
+p_arm2 = [
+    0,
+    0,
+]
+nominal_mm = 22.0
+upper_tol = 0.2
+lower_tol = 0.2
+spc_enabled = true
+spc_subgroup = 5
+edge_threshold1 = 40
+edge_threshold2 = 120
+subpixel = true
+
+[ocr]
+enabled = true
+engine = "paddleocr"
+camera_index = 0
+roi = [
+    400,
+    300,
+    800,
+    200,
+]
+lang = "korean"
+compare_vehicle_db = true
+
+[judgement]
+required_classes = [
+    "BOLT_L",
+    "BOLT_R",
+    "CLIP",
+]
+vehicle_db_path = "vehicle_db/vehicles.json"
+vehicle_id_field = "ocr_result"
+save_ng_image = true
+save_ok_image = false

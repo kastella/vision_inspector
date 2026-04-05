@@ -1,0 +1,152 @@
+[
+  {
+    "id": "새_차종",
+    "name": "1SW",
+    "vin_prefix": "1SW",
+    "description": "",
+    "specs": {},
+    "camera_flags": [
+      {
+        "camera_index": 0,
+        "enabled": true,
+        "use_inference": false,
+        "use_measurement": false,
+        "use_ocr": false
+      },
+      {
+        "camera_index": 1,
+        "enabled": true,
+        "use_inference": false,
+        "use_measurement": false,
+        "use_ocr": false
+      },
+      {
+        "camera_index": 2,
+        "enabled": true,
+        "use_inference": false,
+        "use_measurement": false,
+        "use_ocr": false
+      },
+      {
+        "camera_index": 3,
+        "enabled": true,
+        "use_inference": false,
+        "use_measurement": false,
+        "use_ocr": false
+      }
+    ],
+    "tools": [],
+    "measurements": [],
+    "ocr": {
+      "enabled": true,
+      "engine": "paddleocr",
+      "camera_index": 0,
+      "roi": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "lang": "korean",
+      "compare_vehicle_db": true
+    },
+    "judgement": {
+      "required_classes": [],
+      "vehicle_db_path": "vehicle_db/vehicles.json",
+      "vehicle_id_field": "ocr_result",
+      "save_ng_image": true,
+      "save_ok_image": false
+    }
+  },
+  {
+    "id": "새_차종_",
+    "name": "X9W",
+    "vin_prefix": "X9W",
+    "description": "",
+    "specs": {},
+    "camera_flags": [
+      {
+        "camera_index": 0,
+        "enabled": true,
+        "use_inference": false,
+        "use_measurement": false,
+        "use_ocr": true
+      },
+      {
+        "camera_index": 1,
+        "enabled": true,
+        "use_inference": false,
+        "use_measurement": false,
+        "use_ocr": false
+      },
+      {
+        "camera_index": 2,
+        "enabled": true,
+        "use_inference": false,
+        "use_measurement": false,
+        "use_ocr": false
+      },
+      {
+        "camera_index": 3,
+        "enabled": true,
+        "use_inference": false,
+        "use_measurement": false,
+        "use_ocr": false
+      }
+    ],
+    "tools": [
+      {
+        "id": "T1",
+        "name": "툴1",
+        "camera_index": 0,
+        "engine": "ocr",
+        "model_path": "",
+        "ok_classes": [
+          "engine=paddleocr",
+          "lang=en",
+          "pattern=^[A-Z0-9]{4}$",
+          "roi_x=58",
+          "roi_y=923",
+          "roi_w=1170",
+          "roi_h=663",
+          "model_id=Qwen/Qwen3-VL-8B-Instruct",
+          "quantize=0"
+        ],
+        "spec_key": "",
+        "confidence_threshold": 0.6,
+        "iou_threshold": 0.45,
+        "device": "auto",
+        "roi": [
+          58,
+          923,
+          1228,
+          1586
+        ]
+      }
+    ],
+    "measurements": [],
+    "ocr": {
+      "enabled": true,
+      "engine": "paddleocr",
+      "camera_index": 0,
+      "roi": [
+        58,
+        923,
+        1170,
+        663
+      ],
+      "lang": "en",
+      "pattern": "^[A-Z0-9]{4}$",
+      "compare_vehicle_db": true,
+      "model_id": "Qwen/Qwen3-VL-8B-Instruct",
+      "quantize": false
+    },
+    "judgement": {
+      "required_classes": [],
+      "vehicle_db_path": "vehicle_db/vehicles.json",
+      "vehicle_id_field": "ocr_result",
+      "save_ng_image": true,
+      "save_ok_image": false
+    }
+  }
+]

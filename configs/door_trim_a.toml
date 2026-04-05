@@ -1,0 +1,183 @@
+# configs/door_trim_a.toml
+# 차량 도어 트림 검사 레시피 예시
+
+name = "door_trim_a"
+description = "차량 도어 트림 A 검사 — CAM 3대"
+
+# px_per_mm: 카메라별 캘리브레이션 결과 (캘리브레이션 후 자동 갱신)
+px_per_mm = [12.5, 11.8, 13.1]
+
+# ─────────────────────────────────────────────
+# 카메라 설정 (카메라 인덱스 순서대로)
+# ─────────────────────────────────────────────
+[[cameras]]
+serial = ""              # 빈값 = 첫 번째 카메라
+label = "CAM1-전면"
+exposure_us = 8000.0
+gain_db = 0.0
+width = 1920
+height = 1080
+offset_x = 0
+offset_y = 0
+trigger_mode = "software"
+enabled = true
+
+[[cameras]]
+serial = ""
+label = "CAM2-측면"
+exposure_us = 10000.0
+gain_db = 1.0
+width = 1920
+height = 1080
+offset_x = 0
+offset_y = 0
+trigger_mode = "software"
+enabled = true
+
+[[cameras]]
+serial = ""
+label = "CAM3-하단"
+exposure_us = 9000.0
+gain_db = 0.0
+width = 1920
+height = 1080
+offset_x = 0
+offset_y = 0
+trigger_mode = "software"
+enabled = true
+
+# ─────────────────────────────────────────────
+# 추론 엔진 설정 (카메라 인덱스와 1:1 대응)
+# engine = "yolo"  → YOLO ONNX 추론
+# engine = "none"  → 측정만 수행 (AI 탐지 없음)
+# ─────────────────────────────────────────────
+[[inferences]]
+engine               = "yolo"
+model_path           = "models/door_trim_a.onnx"
+confidence_threshold = 0.65
+iou_threshold        = 0.45
+device               = "auto"
+
+[[inferences]]
+engine               = "yolo"
+model_path           = "models/door_trim_a.onnx"
+confidence_threshold = 0.65
+iou_threshold        = 0.45
+device               = "auto"
+
+[[inferences]]
+engine               = "yolo"
+model_path           = "models/door_trim_a.onnx"
+confidence_threshold = 0.65
+iou_threshold        = 0.45
+device               = "auto"
+
+# ─────────────────────────────────────────────
+# 측정 항목
+# type = "caliper" | "circle" | "angle"
+# camera_index: 어느 카메라 이미지에서 측정할지
+# ─────────────────────────────────────────────
+[[measurements]]
+id = "M1"
+name = "가로 폭"
+type = "caliper"
+camera_index = 0
+p1 = [320, 540]
+p2 = [1600, 540]
+center = [0, 0]
+radius_px = 0.0
+p_vertex = [0, 0]
+p_arm1 = [0, 0]
+p_arm2 = [0, 0]
+nominal_mm = 48.0
+upper_tol = 0.5
+lower_tol = 0.5
+spc_enabled = true
+spc_subgroup = 5
+edge_threshold1 = 50
+edge_threshold2 = 150
+subpixel = true
+
+[[measurements]]
+id = "M2"
+name = "세로 높이"
+type = "caliper"
+camera_index = 0
+p1 = [960, 100]
+p2 = [960, 980]
+center = [0, 0]
+radius_px = 0.0
+p_vertex = [0, 0]
+p_arm1 = [0, 0]
+p_arm2 = [0, 0]
+nominal_mm = 32.0
+upper_tol = 0.3
+lower_tol = 0.3
+spc_enabled = true
+spc_subgroup = 5
+edge_threshold1 = 50
+edge_threshold2 = 150
+subpixel = true
+
+[[measurements]]
+id = "M3"
+name = "홀 직경"
+type = "circle"
+camera_index = 2
+p1 = [0, 0]
+p2 = [0, 0]
+center = [960, 540]
+radius_px = 140.0
+p_vertex = [0, 0]
+p_arm1 = [0, 0]
+p_arm2 = [0, 0]
+nominal_mm = 22.0
+upper_tol = 0.2
+lower_tol = 0.2
+spc_enabled = true
+spc_subgroup = 5
+edge_threshold1 = 60
+edge_threshold2 = 180
+subpixel = true
+
+[[measurements]]
+id = "M4"
+name = "조립 각도"
+type = "angle"
+camera_index = 2
+p1 = [0, 0]
+p2 = [0, 0]
+center = [0, 0]
+radius_px = 0.0
+p_vertex = [960, 540]
+p_arm1 = [600, 300]
+p_arm2 = [1300, 300]
+nominal_mm = 90.0           # 각도도 nominal/tol 에 degree 단위로 저장
+upper_tol = 1.0
+lower_tol = 1.0
+spc_enabled = false
+spc_subgroup = 5
+edge_threshold1 = 50
+edge_threshold2 = 150
+subpixel = false
+
+# ─────────────────────────────────────────────
+# OCR 설정
+# ─────────────────────────────────────────────
+[ocr]
+enabled = true
+engine = "paddleocr"         # paddleocr | easyocr
+camera_index = 1             # CAM2(측면)에서 OCR
+roi = [400, 300, 600, 200]   # x, y, w, h (픽셀)
+lang = "korean"
+compare_vehicle_db = true
+
+# ─────────────────────────────────────────────
+# 판정 조건
+# ─────────────────────────────────────────────
+[judgement]
+required_classes = ["BOLT", "CLIP", "BRACKET"]   # 누락 검사
+vehicle_db_path = "vehicle_db/vehicles.json"
+vehicle_id_field = "ocr_result"
+save_ng_image = true
+save_ok_image = false
