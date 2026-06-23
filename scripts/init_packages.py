@@ -7,7 +7,6 @@ dirs = [
     "app/core",
     "app/camera",
     "app/inference",
-    "app/measurement",
     "app/judgement",
     "app/socket",
     "app/database",

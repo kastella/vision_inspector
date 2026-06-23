@@ -31,7 +31,7 @@ if str(_root) not in sys.path:
 
 from PySide6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-    QTextEdit, QLabel, QPushButton, QFrame, QSplitter,
+    QTextEdit, QLabel, QPushButton, QSplitter,
     QFormLayout, QLineEdit, QSpinBox, QCheckBox, QGroupBox,
 )
 from PySide6.QtCore import Qt, Signal, QObject, QTimer
@@ -39,10 +39,10 @@ from PySide6.QtGui import QFont, QTextCursor
 
 from app.mes.protocol import (
     HEADER_SIZE, Header, MesMessage, MsgId,
-    parse_header, parse_vs06, parse_vs09,
+    parse_header, parse_vs09,
     build_vs08_payload,
 )
-from app.mes.sequence_manager import SequenceRow, CODE_SEP
+from app.mes.sequence_manager import SequenceRow
 
 logger = logging.getLogger("sdop-sim")
 MAX_LOG_LINES = 2000

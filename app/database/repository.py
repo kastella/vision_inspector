@@ -10,7 +10,7 @@ from pathlib import Path
 
 from sqlalchemy import (
     create_engine, Column, Integer, String, Float,
-    DateTime, Text, Boolean, JSON
+    DateTime, Text
 )
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from app.core.inspection_result import InspectionFrame, JudgeResult

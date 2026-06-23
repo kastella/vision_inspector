@@ -4,8 +4,7 @@ app/core/recipe.py
 파일 I/O 는 VehicleTypeRepository(vehicle_type.py) 가 담당한다.
 """
 from __future__ import annotations
-from dataclasses import dataclass, field, asdict
-from typing import Optional
+from dataclasses import dataclass, field
 
 
 # ─────────────────────────────────────────────

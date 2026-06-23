@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtWidgets import (
-    QWidget, QTableWidget,
+    QWidget,
     QTableWidgetItem, QHeaderView, QFileDialog,
 )
 from PySide6.QtCore import Qt, QDate

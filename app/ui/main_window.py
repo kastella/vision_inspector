@@ -8,8 +8,7 @@ import threading
 from pathlib import Path
 from PySide6.QtWidgets import (
     QMainWindow, QWidget,
-    QTabWidget, QStatusBar, QLabel,
-    QMessageBox,
+    QStatusBar, QLabel,
 )
 from PySide6.QtCore import QThread, Signal
 

@@ -6,17 +6,17 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtWidgets import (
-    QWidget, QHBoxLayout, QVBoxLayout, QListWidget, QListView,
-    QListWidgetItem, QStackedWidget, QLabel, QPushButton, QToolButton,
+    QWidget, QHBoxLayout, QVBoxLayout, QListWidget,
+    QListWidgetItem, QStackedWidget, QLabel, QPushButton,
     QFormLayout, QLineEdit, QDoubleSpinBox, QCheckBox,
-    QComboBox, QSpinBox, QTableWidget, QTableWidgetItem,
-    QHeaderView, QSplitter, QFrame, QMessageBox, QFileDialog,
-    QScrollArea, QTextEdit, QPlainTextEdit, QSizePolicy, QAbstractItemView, QMenu,
+    QComboBox, QSpinBox, QTableWidgetItem,
+    QSplitter, QFrame, QMessageBox, QFileDialog,
+    QScrollArea, QPlainTextEdit, QSizePolicy, QAbstractItemView,
 )
 from app.ui._ui_loader import load_ui
 
 _UI_PATH = Path(__file__).parent / "setup_page.ui"
-from PySide6.QtCore import Qt, Signal, QThread, QObject, QRect, QPoint, QEvent, QSettings
+from PySide6.QtCore import Qt, Signal, QThread, QObject, QPoint, QEvent, QSettings
 from PySide6.QtGui import QPixmap, QImage, QPainter, QPen, QColor, QFont
 import numpy as np
 

@@ -26,7 +26,6 @@ def run(mes_config_dict: dict | None = None, watchdog: dict | None = None):
     signal.signal(signal.SIGINT, signal.SIG_DFL)
 
     from PySide6.QtWidgets import QApplication
-    from PySide6.QtCore import Qt
 
     from app.core.config import AppConfig, MesConfig
     from app.core.config import setup_logger

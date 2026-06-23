@@ -9,8 +9,11 @@ from __future__ import annotations
 import logging
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
+import cv2
+import numpy as np
 from PySide6.QtCore import QObject, Signal, QMutex, QMutexLocker
 
 from app.core.recipe import Recipe
@@ -215,8 +218,7 @@ class InspectionPipeline(QObject):
 
         try:
             if self._cam_manager is None:
-                import numpy as _np
-                images = [_np.zeros((480, 640, 3), dtype=_np.uint8)
+                images = [np.zeros((480, 640, 3), dtype=np.uint8)
                           for _ in self.recipe.cameras]
                 cam_status = [False] * len(self.recipe.cameras)
             else:
@@ -224,10 +226,9 @@ class InspectionPipeline(QObject):
                 cam_status = self._cam_manager.connection_status()
 
             # 이미지가 None인 카메라는 더미 이미지로 대체 (검사 진행 보장)
-            import numpy as _np
             for _ci in range(len(images)):
                 if images[_ci] is None:
-                    images[_ci] = _np.zeros((480, 640, 3), dtype=_np.uint8)
+                    images[_ci] = np.zeros((480, 640, 3), dtype=np.uint8)
             for ci, img in enumerate(images):
                 if ci >= len(self.recipe.cameras):
                     break
@@ -395,8 +396,7 @@ class InspectionPipeline(QObject):
     def _save_crops_for_tool(self, image, tool, cam_index: int, detections: list):
         """검출 박스 중심 기준 tool.crop_offset 영역을 잘라
         <root>/cam{N}/{class}/{option}_{ts}.png 로 저장."""
-        import os, cv2
-        from datetime import datetime
+        import os
         from app.core.vehicle_type import VehicleContext
 
         if not detections:
@@ -453,8 +453,6 @@ class InspectionPipeline(QObject):
     def _draw_overlay(
         self, image, cam_frame: CameraFrame
     ):
-        import cv2
-        import numpy as np
         overlay = image.copy()
 
         # 탐지 박스
@@ -506,9 +504,6 @@ class InspectionPipeline(QObject):
     def _save_id_images_only(self, images: list):
         """차종 미식별 시 ID 카메라 이미지만 파일로 저장 (검사 결과 없음)."""
         try:
-            import cv2
-            from datetime import datetime
-            from pathlib import Path
             img = images[self.id_camera_index]
             if img is None:
                 return
@@ -552,7 +547,6 @@ class InspectionPipeline(QObject):
         elif self.id_method == "barcode":
             try:
                 from pyzbar.pyzbar import decode  # type: ignore
-                import cv2
                 gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
                 for sym in decode(gray):
                     text = sym.data.decode(errors="ignore").strip()

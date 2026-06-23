@@ -10,11 +10,33 @@ import json
 import logging
 from pathlib import Path
 from app.core.inspection_result import (
-    InspectionFrame, JudgeResult, SpcVariable
+    InspectionFrame, JudgeResult
 )
 from app.core.recipe import Recipe
 
 logger = logging.getLogger(__name__)
+
+# 차량 DB 캐시: {경로: (mtime, {vehicle_id: data})}
+# JudgementEngine 은 차종 전환 때마다 재생성되므로, 파일이 바뀌지 않았으면
+# 디스크 재읽기를 건너뛴다.
+_vehicle_db_cache: dict[str, tuple[float, dict]] = {}
+
+
+def _read_vehicle_db(path: Path) -> dict:
+    """vehicle_db.json 을 읽어 {id: data} 로 인덱싱한다. mtime 기반 캐시."""
+    if not path.exists():
+        return {}
+    mtime = path.stat().st_mtime
+    key = str(path)
+    cached = _vehicle_db_cache.get(key)
+    if cached is not None and cached[0] == mtime:
+        return dict(cached[1])  # 공유 mutable 방지: 얕은 복사 반환
+    with open(path, "r", encoding="utf-8") as f:
+        raw = json.load(f)
+    indexed = {str(v.get("id", i)): v for i, v in enumerate(raw)}
+    _vehicle_db_cache[key] = (mtime, indexed)
+    logger.info(f"차량 DB 로드: {len(indexed)}건 ({path.name})")
+    return dict(indexed)
 
 
 class JudgementEngine:
@@ -35,15 +57,11 @@ class JudgementEngine:
 
     def _load_vehicle_db(self):
         path = Path(self.recipe.judgement.vehicle_db_path)
-        if path.exists():
-            with open(path, "r", encoding="utf-8") as f:
-                raw = json.load(f)
-            # {vehicle_id: {...vehicle_data...}} 형태로 인덱싱
-            self._vehicle_db = {str(v.get("id", i)): v
-                                 for i, v in enumerate(raw)}
-            logger.info(f"차량 DB 로드: {len(self._vehicle_db)}건")
+        self._vehicle_db = _read_vehicle_db(path)
 
     def reload_vehicle_db(self):
+        # 캐시를 무효화해 다음 로드에서 강제로 디스크를 다시 읽는다.
+        _vehicle_db_cache.pop(str(Path(self.recipe.judgement.vehicle_db_path)), None)
         self._vehicle_db = {}
         self._load_vehicle_db()
 

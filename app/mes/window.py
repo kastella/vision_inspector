@@ -23,7 +23,7 @@ from app.mes.protocol import (
 )
 from app.mes.client import MesClient
 from app.mes.ipc import IpcPusher, IpcPuller
-from app.mes.sequence_manager import SequenceManager, next_commit
+from app.mes.sequence_manager import SequenceManager
 
 logger = logging.getLogger(__name__)
 MAX_LOG_LINES = 2000

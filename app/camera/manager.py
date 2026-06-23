@@ -16,7 +16,7 @@ import logging
 import threading
 import time
 import numpy as np
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, asdict
 from typing import Optional
 from app.core.recipe import CameraConfig
 from app.core.config import CONFIGS_DIR

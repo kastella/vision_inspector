@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass, field, asdict
-from pathlib import Path
 from typing import TYPE_CHECKING
 from PySide6.QtCore import QObject, Signal
 

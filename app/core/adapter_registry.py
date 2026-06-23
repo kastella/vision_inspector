@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QObject, Signal, QThread
 
 from app.inference.adapter import BaseInferenceAdapter, create_adapter
-from app.core.recipe import CameraConfig, InspectionTool, InferenceConfig
+from app.core.recipe import InspectionTool, InferenceConfig
 
 if TYPE_CHECKING:
     from app.core.vehicle_type import VehicleType
