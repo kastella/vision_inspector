@@ -44,6 +44,7 @@ class TriggerManager:
         self._state_queue: queue.Queue[tuple] = queue.Queue()
         self._stop   = threading.Event()
         self._threads: list[threading.Thread] = []
+        self._emul_prev: dict[str, dict[int, bool]] = {}
 
     def has_hardware_trigger(self) -> bool:
         return any(
@@ -104,8 +105,6 @@ class TriggerManager:
             return
 
         # 이전 에뮬레이션 상태 (엣지 감지용)
-        if not hasattr(self, "_emul_prev"):
-            self._emul_prev: dict[str, dict[int, bool]] = {}
         prev = self._emul_prev.get(trigger_id, {})
 
         if not trigger.dio_trigger_channels:

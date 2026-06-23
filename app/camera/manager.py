@@ -42,10 +42,6 @@ class CameraHardware:
     offset_x: int = 0
     offset_y: int = 0
     trigger_mode: str = "software"   # software | hardware
-    focal_length_mm: float = 0.0
-    sensor_width_mm: float = 0.0
-    working_distance_mm: float = 0.0
-    px_per_mm: float = 0.0
     dummy_image_path: str = ""       # 테스트용 더미 이미지 경로 (실카메라 없을 때 사용)
 
 

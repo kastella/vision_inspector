@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>setup_form</class>
+ <widget class="QWidget" name="setup_form">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>1200</width><height>800</height></rect>
+  </property>
+  <layout class="QHBoxLayout" name="root_layout">
+   <property name="leftMargin"><number>0</number></property>
+   <property name="topMargin"><number>0</number></property>
+   <property name="rightMargin"><number>0</number></property>
+   <property name="bottomMargin"><number>0</number></property>
+   <property name="spacing"><number>0</number></property>
+
+   <!-- 좌측 네비게이션 목록 -->
+   <item>
+    <widget class="QListWidget" name="_nav">
+     <property name="minimumSize">
+      <size><width>110</width><height>0</height></size>
+     </property>
+     <property name="maximumSize">
+      <size><width>110</width><height>16777215</height></size>
+     </property>
+     <property name="styleSheet">
+      <string>QListWidget{border:none; border-right:1px solid #333;}
+QListWidget::item{padding:8px 10px; font-size:13px;}
+QListWidget::item:selected{background:#2a2a3a; color:#aaa9fc;}</string>
+     </property>
+     <item><property name="text"><string>🚗  차종</string></property></item>
+     <item><property name="text"><string>📷  카메라</string></property></item>
+     <item><property name="text"><string>🔍  검사 설정</string></property></item>
+     <item><property name="text"><string>⚡  트리거</string></property></item>
+     <item><property name="text"><string>✅  판정 조건</string></property></item>
+     <item><property name="text"><string>🔌  소켓/출력</string></property></item>
+     <item><property name="text"><string>🔧  툴 라이브러리</string></property></item>
+    </widget>
+   </item>
+
+   <!-- 우측 스택 패널 (페이지는 Python에서 동적 삽입) -->
+   <item>
+    <widget class="QStackedWidget" name="_stack">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Expanding" vsizetype="Expanding"/>
+     </property>
+    </widget>
+   </item>
+
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

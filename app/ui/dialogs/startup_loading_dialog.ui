@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>startup_loading_form</class>
+ <widget class="QWidget" name="startup_loading_form">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>480</width><height>220</height></rect>
+  </property>
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <property name="leftMargin"><number>32</number></property>
+   <property name="topMargin"><number>32</number></property>
+   <property name="rightMargin"><number>32</number></property>
+   <property name="bottomMargin"><number>32</number></property>
+   <property name="spacing"><number>16</number></property>
+   <item>
+    <widget class="QLabel" name="lbl_title">
+     <property name="text"><string>Vision Inspector</string></property>
+     <property name="alignment"><set>Qt::AlignHCenter|Qt::AlignVCenter</set></property>
+     <property name="styleSheet"><string>font-size:18pt; font-weight:bold;</string></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="_lbl_vt">
+     <property name="text"><string>차종: —</string></property>
+     <property name="alignment"><set>Qt::AlignHCenter|Qt::AlignVCenter</set></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="_lbl_status">
+     <property name="text"><string>모델 로딩 중…</string></property>
+     <property name="alignment"><set>Qt::AlignHCenter|Qt::AlignVCenter</set></property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QProgressBar" name="_progress">
+     <property name="minimum"><number>0</number></property>
+     <property name="maximum"><number>100</number></property>
+     <property name="value"><number>0</number></property>
+     <property name="textVisible"><bool>true</bool></property>
+     <property name="fixedHeight"><number>22</number></property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout">
+     <item>
+      <spacer>
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeHint" stdset="0">
+        <size><width>40</width><height>20</height></size>
+       </property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="_btn_skip">
+       <property name="text"><string>건너뛰기</string></property>
+       <property name="fixedWidth"><number>100</number></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

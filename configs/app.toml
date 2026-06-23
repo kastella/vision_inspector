@@ -2,6 +2,22 @@ active_recipe = "새_차종_"
 language = "ko"
 log_level = "INFO"
 
+[mes]
+host = "127.0.0.1"
+port_control = 6050
+port_data = 6051
+enabled = true
+reconnect_interval_ms = 3000
+ipc_push_port = 5557
+ipc_pull_port = 5558
+line_id = "LINE1"
+csv_dir = ""
+queue_forward = 200
+queue_backward = 1000
+retention_count = 1000
+retention_days = 7
+poll_interval_ms = 3000
+
 [socket]
 host = "192.168.1.100"
 port = 5555

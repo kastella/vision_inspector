@@ -2,7 +2,7 @@
 app/core/pipeline.py
 
 ★ 검사 파이프라인 오케스트레이터 ★
-카메라 → 추론(YOLO/Cognex) → 측정 → 판정 → DB저장 → 소켓송신
+카메라 → 추론(YOLO/Cognex) → 판정 → DB저장 → 소켓송신
 모든 흐름을 조율한다.
 """
 from __future__ import annotations
@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 from typing import Optional
 
-from PySide6.QtCore import QObject, Signal, QMutex
+from PySide6.QtCore import QObject, Signal, QMutex, QMutexLocker
 
 from app.core.recipe import Recipe
 from app.core.inspection_result import (
@@ -20,7 +20,6 @@ from app.core.inspection_result import (
 from app.camera.manager import CameraManager
 from app.inference.adapter import create_adapter, BaseInferenceAdapter
 from app.inference.ocr_engine import OcrEngine
-from app.measurement.engine import MeasurementEngine
 from app.judgement.engine import JudgementEngine
 from app.database.repository import InspectionRepository
 from app.socket.sender import SocketSender
@@ -68,20 +67,22 @@ class InspectionPipeline(QObject):
         # 모듈 초기화
         self._cam_manager: Optional[CameraManager] = None
         self._tool_adapters: dict[str, BaseInferenceAdapter] = {}
-        self._measurement_engines: list[MeasurementEngine] = []
         self._ocr_engine: Optional[OcrEngine] = None
         self._judgement_engine: Optional[JudgementEngine] = None
+
+        # 분류 학습용 크롭 수집 모드 (런타임 토글)
+        self.collect_crops: bool = False
 
     # ─────────────────────────────────────────
     # 초기화 / 해제
     # ─────────────────────────────────────────
     def initialize(self) -> bool:
         try:
-            # 카메라
+            # 카메라 — 실패해도 더미 이미지로 진행 (나머지 엔진은 정상 세팅)
             self._cam_manager = CameraManager(self.recipe.cameras)
             if not self._cam_manager.open_all():
-                self.error.emit("카메라 초기화 실패")
-                return False
+                logger.warning("카메라 초기화 실패 — 더미 이미지로 진행")
+                self.error.emit("카메라 초기화 실패 (더미 모드)")
 
             # 툴별 추론 어댑터 — AdapterRegistry 우선, 없으면 직접 로드
             registry = AdapterRegistry.instance()
@@ -89,7 +90,7 @@ class InspectionPipeline(QObject):
                             if self.active_vt_id and registry.is_loaded(self.active_vt_id)
                             else {})
             # 레지스트리 어댑터가 현재 recipe.tools를 모두 커버하는지 확인
-            _non_infer = {"none", "ocr", "caliper", ""}
+            _non_infer = {"none", "ocr", ""}
             _need_tools = [t for t in self.recipe.tools if t.engine not in _non_infer]
             _covered = all(t.id in reg_adapters for t in _need_tools)
 
@@ -110,9 +111,6 @@ class InspectionPipeline(QObject):
                             f"툴 '{tool.name}' 스킵: CAM{tool.camera_index} 없음"
                         )
                         continue
-                    cam_px_mm = (self.recipe.px_per_mm[tool.camera_index]
-                                 if tool.camera_index < len(self.recipe.px_per_mm)
-                                 else 1.0)
                     inf_cfg = InferenceConfig(
                         engine=tool.engine,
                         confidence_threshold=tool.confidence_threshold,
@@ -120,26 +118,20 @@ class InspectionPipeline(QObject):
                         device=tool.device,
                         roi=list(tool.roi),
                         ok_classes=list(tool.ok_classes),
-                        px_per_mm=cam_px_mm,
                     )
                     model = tool.model_path or \
                         VehicleContext.instance().model_path_for_tool(tool.id)
                     if model:
                         inf_cfg.model_path = model
-                    adapter = create_adapter(inf_cfg, tool.camera_index)
-                    if not adapter.load():
-                        logger.warning(f"툴 로드 실패: {tool.name} — 스킵")
+                    try:
+                        adapter = create_adapter(inf_cfg, tool.camera_index)
+                        if not adapter.load():
+                            logger.warning(f"툴 로드 실패: {tool.name} — 스킵")
+                            continue
+                    except Exception as _e:
+                        logger.warning(f"툴 로드 예외: {tool.name} — 스킵 ({_e})")
                         continue
                     self._tool_adapters[tool.id] = adapter
-
-            # 측정 엔진 (카메라별)
-            self._measurement_engines = []
-            for i, px_mm in enumerate(self.recipe.px_per_mm):
-                items = [m for m in self.recipe.measurements
-                         if m.camera_index == i]
-                self._measurement_engines.append(
-                    MeasurementEngine(items, px_per_mm=px_mm)
-                )
 
             # OCR
             self._ocr_engine = OcrEngine(self.recipe.ocr)
@@ -151,6 +143,12 @@ class InspectionPipeline(QObject):
 
             # 판정 엔진
             self._judgement_engine = JudgementEngine(self.recipe)
+
+            # 저장소에 판정 설정 주입 (저장 경로/파일명 템플릿/옵션 키)
+            try:
+                self.repository.configure_save(self.recipe.judgement)
+            except Exception as _e:
+                logger.warning(f"저장소 판정 설정 주입 실패: {_e}")
 
             # 초기화 완료 요약 로그
             logger.info(
@@ -203,21 +201,33 @@ class InspectionPipeline(QObject):
         camera_filter: None 또는 빈 리스트이면 전체 카메라 검사.
         """
         t_start = time.perf_counter()
-        self._seq += 1
+        with QMutexLocker(self._mutex):
+            self._seq += 1
+            seq = self._seq
 
         frame = InspectionFrame(
             recipe_name=self.recipe.name,
             timestamp=datetime.now(),
-            sequence_no=self._seq,
+            sequence_no=seq,
         )
         if meta:
             frame.meta = meta   # 거리값 등 트리거 부가 정보
 
         try:
-            images = self._cam_manager.grab_all()
+            if self._cam_manager is None:
+                import numpy as _np
+                images = [_np.zeros((480, 640, 3), dtype=_np.uint8)
+                          for _ in self.recipe.cameras]
+                cam_status = [False] * len(self.recipe.cameras)
+            else:
+                images = self._cam_manager.grab_all()
+                cam_status = self._cam_manager.connection_status()
 
-            # ── 이미지 취득 결과 로그 ──────────────────────────────────────
-            cam_status = self._cam_manager.connection_status()
+            # 이미지가 None인 카메라는 더미 이미지로 대체 (검사 진행 보장)
+            import numpy as _np
+            for _ci in range(len(images)):
+                if images[_ci] is None:
+                    images[_ci] = _np.zeros((480, 640, 3), dtype=_np.uint8)
             for ci, img in enumerate(images):
                 if ci >= len(self.recipe.cameras):
                     break
@@ -264,7 +274,7 @@ class InspectionPipeline(QObject):
                 # 카메라 필터: 지정된 경우 해당 인덱스만 처리
                 if camera_filter and i not in camera_filter:
                     continue
-                if not cam_cfg.enabled or image is None:
+                if not cam_cfg.enabled:
                     continue
 
                 cam_frame = CameraFrame(
@@ -272,6 +282,19 @@ class InspectionPipeline(QObject):
                     camera_label=cam_cfg.label,
                     image=image.copy(),
                 )
+
+                # 바이패스 — 실제 검사 건너뛰고 결과 강제
+                _bypass = (cam_cfg.bypass_result or "").strip().upper()
+                if _bypass in ("OK", "NG"):
+                    from app.core.inspection_result import JudgeResult
+                    cam_frame.frame_result = (
+                        JudgeResult.OK if _bypass == "OK" else JudgeResult.NG
+                    )
+                    if _bypass == "NG":
+                        cam_frame.ng_reasons.append(f"BYPASS_NG (CAM{i})")
+                    cam_frame.result_image = self._draw_overlay(image, cam_frame)
+                    frame.camera_frames.append(cam_frame)
+                    continue
 
                 # 1) 이 카메라에 속한 툴별 추론
                 # use_inference 플래그 무관하게 툴이 있으면 실행
@@ -300,17 +323,17 @@ class InspectionPipeline(QObject):
                                     det.bbox_px[2] + rx, det.bbox_px[3] + ry,
                                 ]
 
-                # 툴이 없을 때 기존 infer_img 정의 (측정·OCR 공용)
+                        # 분류 학습용 크롭 저장 (수집 모드 ON + crop_offset 설정 시)
+                        if (self.collect_crops
+                                and len(getattr(tool, "crop_offset", []) or []) == 4):
+                            new_dets = cam_frame.detections[prev_count:]
+                            self._save_crops_for_tool(image, tool, i, new_dets)
+
+                # 툴이 없을 때 기존 infer_img 정의 (OCR 공용)
                 infer_img = image
                 rx = ry = 0
 
-                # 2) OpenCV 측정
-                if cam_cfg.use_measurement and i < len(self._measurement_engines):
-                    cam_frame = self._measurement_engines[i].measure(
-                        infer_img, i, cam_frame
-                    )
-
-                # 3) OCR — use_ocr 플래그 or OCR 툴이 이 카메라에 설정된 경우
+                # 2) OCR — use_ocr 플래그 or OCR 툴이 이 카메라에 설정된 경우
                 _ocr_enabled = (
                     self.recipe.ocr.enabled and (
                         cam_cfg.use_ocr                          # 카메라 패널 체크박스
@@ -319,7 +342,7 @@ class InspectionPipeline(QObject):
                                for t in self.recipe.tools)       # OCR 툴 직접 설정
                     )
                 )
-                if _ocr_enabled and self.recipe.ocr.camera_index == i:
+                if _ocr_enabled and self.recipe.ocr.camera_index == i and self._ocr_engine is not None:
                     cam_frame = self._ocr_engine.run(infer_img, cam_frame)
                     for ocr_item in cam_frame.ocr_items:
                         if ocr_item.text:
@@ -341,6 +364,8 @@ class InspectionPipeline(QObject):
             #    이 시점에서 frame.all_spc_variables 에는
             #    Cognex 결과든 OpenCV 결과든 모두 SpcVariable 형식으로
             #    정규화되어 있다.
+            if self._judgement_engine is None:
+                self._judgement_engine = JudgementEngine(self.recipe)
             frame = self._judgement_engine.judge(frame)
 
             frame.total_ms = (time.perf_counter() - t_start) * 1000
@@ -363,6 +388,64 @@ class InspectionPipeline(QObject):
             logger.exception(f"검사 오류: {e}")
             self.error.emit(str(e))
             return None
+
+    # ─────────────────────────────────────────
+    # 분류 학습용 크롭 저장
+    # ─────────────────────────────────────────
+    def _save_crops_for_tool(self, image, tool, cam_index: int, detections: list):
+        """검출 박스 중심 기준 tool.crop_offset 영역을 잘라
+        <root>/cam{N}/{class}/{option}_{ts}.png 로 저장."""
+        import os, cv2
+        from datetime import datetime
+        from app.core.vehicle_type import VehicleContext
+
+        if not detections:
+            return
+        try:
+            dx, dy, w, h = [int(v) for v in tool.crop_offset]
+        except Exception:
+            return
+        if w <= 0 or h <= 0:
+            return
+
+        # 데이터셋 루트
+        root = (self.recipe.judgement.crop_dataset_dir or "").strip()
+        if not root:
+            base = getattr(self.repository, "image_dir", "") or "captured"
+            root = os.path.join(base, "crops")
+
+        # MES 옵션값 (tool.spec_key → specs)
+        specs = VehicleContext.instance().current_specs() or {}
+        opt_raw = specs.get(tool.spec_key, "") if tool.spec_key else ""
+        if isinstance(opt_raw, list):
+            opt_raw = "_".join(str(x) for x in opt_raw)
+        opt = "".join(c if c.isalnum() or c in "-_" else "_"
+                      for c in str(opt_raw))[:32] or "noopt"
+
+        ih, iw = image.shape[:2]
+        ts_base = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
+        for k, det in enumerate(detections):
+            x1, y1, x2, y2 = [int(v) for v in det.bbox_px]
+            cx = (x1 + x2) // 2
+            cy = (y1 + y2) // 2
+            # crop_offset = 중심 기준 [dx, dy, w, h]
+            ax = max(0, cx + dx - w // 2)
+            ay = max(0, cy + dy - h // 2)
+            bx = min(iw, ax + w)
+            by = min(ih, ay + h)
+            if bx - ax <= 0 or by - ay <= 0:
+                continue
+            patch = image[ay:by, ax:bx]
+            cls_name = (det.class_name or "unknown").strip() or "unknown"
+            cls_safe = "".join(c if c.isalnum() or c in "-_" else "_"
+                               for c in cls_name)[:48] or "unknown"
+            sub = os.path.join(root, f"cam{cam_index}", cls_safe)
+            try:
+                os.makedirs(sub, exist_ok=True)
+                fname = f"{opt}_{ts_base}_{k:02d}.png"
+                cv2.imwrite(os.path.join(sub, fname), patch)
+            except Exception as _e:
+                logger.warning(f"크롭 저장 실패: {_e}")
 
     # ─────────────────────────────────────────
     # 결과 오버레이 이미지 생성
@@ -448,16 +531,23 @@ class InspectionPipeline(QObject):
             if self._ocr_engine is None:
                 return ""
             from app.core.inspection_result import CameraFrame
+            from app.core.vehicle_type import VehicleContext
             dummy = CameraFrame(camera_index=self.id_camera_index)
             result = self._ocr_engine.run(image, dummy)
+            got_any = False
             for item in result.ocr_items:
                 if item.text:
+                    got_any = True
                     vt = vt_repo.find_by_vin(item.text)
                     if vt:
                         return vt.id
-                    # VIN 접두사 없이도 컨텍스트에 보고
-                    from app.core.vehicle_type import VehicleContext
                     VehicleContext.instance().set_vin(item.text)
+            # OCR 실패 fallback: 직전 검사한 차의 다음차 커밋 사용
+            if not got_any:
+                fb = VehicleContext.instance().fallback_commit
+                if fb:
+                    logger.info(f"OCR 실패 — 서열 fallback 커밋={fb} 사용")
+                    VehicleContext.instance().set_vin(fb)
 
         elif self.id_method == "barcode":
             try:
@@ -497,12 +587,6 @@ class InspectionPipeline(QObject):
         else:
             logger.warning(f"차종 '{vt_id}' 어댑터 미로드 — 빈 어댑터로 진행")
             self._tool_adapters = {}
-
-        # 측정 엔진 재생성
-        self._measurement_engines = []
-        for i, px_mm in enumerate(new_recipe.px_per_mm):
-            items = [m for m in new_recipe.measurements if m.camera_index == i]
-            self._measurement_engines.append(MeasurementEngine(items, px_per_mm=px_mm))
 
         # 판정 엔진 재생성
         self._judgement_engine = JudgementEngine(new_recipe)

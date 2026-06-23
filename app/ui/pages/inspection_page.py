@@ -4,10 +4,11 @@ app/ui/pages/inspection_page.py
 """
 from __future__ import annotations
 import logging
+from pathlib import Path
 from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QGridLayout,
-    QLabel, QFrame, QSizePolicy, QScrollArea,
-    QTextEdit, QPushButton, QSplitter,
+    QLabel, QSizePolicy,
+    QTextEdit, QPushButton,
 )
 from PySide6.QtCore import Qt, Signal, QObject, QPoint, QEvent
 from PySide6.QtGui import QImage, QPixmap, QColor, QPainter, QFont, QPen
@@ -15,6 +16,9 @@ import numpy as np
 
 from app.core.inspection_result import InspectionFrame, JudgeResult
 from app.core.pipeline import InspectionPipeline
+from app.ui._ui_loader import load_ui
+
+_UI_PATH = Path(__file__).parent / "inspection_page.ui"
 
 
 class CameraView(QWidget):
@@ -165,89 +169,55 @@ class CameraView(QWidget):
         p.end()
 
 
-class MeasureValueCard(QFrame):
-    """단일 측정값 카드 (공차 바 포함)"""
-    def __init__(self, var_id: str, name: str, parent=None):
-        super().__init__(parent)
-        self.var_id = var_id
-        self.setFrameShape(QFrame.StyledPanel)
-        self.setFixedHeight(80)
+class JudgeBanner(QWidget):
+    """종합 판정 결과 대형 디스플레이 — 형광색 OK / NG"""
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 6, 10, 6)
-        layout.setSpacing(3)
+    _BG_OK   = QColor(0,   18,  0)
+    _FG_OK   = QColor(57,  255, 20)    # 형광 초록
+    _BG_NG   = QColor(24,  0,   0)
+    _FG_NG   = QColor(255, 45,  45)    # 형광 빨강
+    _BG_IDLE = QColor(13,  13,  13)
+    _FG_IDLE = QColor(55,  55,  55)
 
-        self._lbl_name = QLabel(f"{var_id} — {name}")
-        self._lbl_name.setStyleSheet("font-size:11px; color:#888;")
-
-        val_row = QHBoxLayout()
-        self._lbl_value = QLabel("—")
-        self._lbl_value.setStyleSheet(
-            "font-size:22px; font-weight:500;"
-        )
-        self._lbl_unit = QLabel("mm")
-        self._lbl_unit.setStyleSheet("font-size:11px; color:#888;")
-        self._lbl_status = QLabel("")
-        self._lbl_status.setStyleSheet("font-size:11px;")
-        val_row.addWidget(self._lbl_value)
-        val_row.addWidget(self._lbl_unit)
-        val_row.addStretch()
-        val_row.addWidget(self._lbl_status)
-
-        # 공차 바
-        self._bar = _ToleranceBar()
-        self._bar.setFixedHeight(6)
-
-        layout.addWidget(self._lbl_name)
-        layout.addLayout(val_row)
-        layout.addWidget(self._bar)
-
-    def update_value(self, value_mm: float, nominal: float,
-                     upper: float, lower: float, ok: bool):
-        self._lbl_value.setText(f"{value_mm:.3f}")
-        if ok:
-            self._lbl_status.setText("OK")
-            self._lbl_status.setStyleSheet(
-                "font-size:11px; color:#4a9b5c; font-weight:500;"
-            )
-        else:
-            self._lbl_status.setText("NG")
-            self._lbl_status.setStyleSheet(
-                "font-size:11px; color:#d94040; font-weight:500;"
-            )
-        self._bar.set_value(value_mm, nominal - lower, nominal + upper)
-
-
-class _ToleranceBar(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._ratio = 0.5
-        self._ok = True
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self._bg   = self._BG_IDLE
+        self._fg   = self._FG_IDLE
+        self._text = "—"
 
-    def set_value(self, value: float, low: float, high: float):
-        if high <= low:
-            return
-        self._ratio = max(0.0, min(1.0,
-            (value - low) / (high - low)
-        ))
-        self._ok = low <= value <= high
+    def set_result(self, result: JudgeResult):
+        if result == JudgeResult.OK:
+            self._bg, self._fg, self._text = self._BG_OK, self._FG_OK, "OK"
+        else:
+            self._bg, self._fg, self._text = self._BG_NG, self._FG_NG, "NG"
+        self.update()
+
+    def reset(self):
+        self._bg, self._fg, self._text = self._BG_IDLE, self._FG_IDLE, "—"
         self.update()
 
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        w, h = self.width(), self.height()
-        # 배경
-        p.fillRect(0, 0, w, h, QColor("#2a2a2a"))
-        # 범위 (20%~80%)
-        rng_x = int(w * 0.2)
-        rng_w = int(w * 0.6)
-        color = QColor("#2a5c38") if self._ok else QColor("#5c2a2a")
-        p.fillRect(rng_x, 0, rng_w, h, color)
-        # 현재값 바늘
-        needle_x = int(w * self._ratio) - 1
-        color2 = QColor("#5bc87a") if self._ok else QColor("#d94040")
-        p.fillRect(needle_x, 0, 3, h, color2)
+        p.fillRect(self.rect(), self._bg)
+
+        px = max(20, int(min(self.width() * 0.55, self.height() * 0.65)))
+        font = QFont("Arial Black, Arial")
+        font.setBold(True)
+        font.setPixelSize(px)
+        p.setFont(font)
+
+        glow = QColor(self._fg)
+        glow.setAlpha(40)
+        p.setPen(glow)
+        for dx, dy in ((-4, 0), (4, 0), (0, -4), (0, 4),
+                       (-3, -3), (3, 3), (-3, 3), (3, -3)):
+            p.drawText(self.rect().translated(dx, dy), Qt.AlignCenter, self._text)
+
+        p.setPen(self._fg)
+        p.drawText(self.rect(), Qt.AlignCenter, self._text)
+        p.end()
 
 
 class ResultBanner(QLabel):
@@ -353,7 +323,9 @@ class LogPanel(QWidget):
         # 텍스트 영역
         self._view = QTextEdit()
         self._view.setReadOnly(True)
-        self._view.setFont(QFont("Consolas, Menlo, monospace", 11))
+        font = QFont("Menlo, Monaco, Courier New", 11)
+        font.setStyleHint(QFont.Monospace)
+        self._view.setFont(font)
         self._view.setStyleSheet(
             "QTextEdit{"
             "  background:#0d0d0d; color:#cccccc;"
@@ -383,88 +355,50 @@ class LogPanel(QWidget):
         logging.getLogger().removeHandler(self._handler)
         super().closeEvent(event)
 
+    def __del__(self):
+        try:
+            logging.getLogger().removeHandler(self._handler)
+        except Exception:
+            pass
+
+
+class _CamContainer(QWidget):
+    """카메라 그리드를 감싸며 4:3 비율을 유지하는 컨테이너."""
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, w):
+        return w * 3 // 4
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        w = e.size().width()
+        target_h = w * 3 // 4
+        if abs(e.size().height() - target_h) > 4:
+            self.setFixedHeight(target_h)
+
 
 class InspectionPage(QWidget):
     def __init__(self, pipeline: InspectionPipeline, parent=None):
         super().__init__(parent)
         self.pipeline = pipeline
-        self._measure_cards: dict[str, MeasureValueCard] = {}
         self._cam_views: list[CameraView] = []
         self._build_ui()
         self.reload_cameras(pipeline.recipe.cameras)
 
     def _build_ui(self):
-        root = QVBoxLayout(self)
-        root.setContentsMargins(8, 8, 8, 8)
-        root.setSpacing(6)
+        load_ui(self, _UI_PATH,
+                custom_widgets=[ResultBanner, JudgeBanner, LogPanel, _CamContainer])
 
-        # OK/NG 배너
-        self.banner = ResultBanner()
-        root.addWidget(self.banner)
-
-        # 전체를 수평 Splitter로 — 카메라 영역 | 우측 패널
-        h_splitter = QSplitter(Qt.Horizontal)
-        h_splitter.setStyleSheet(
-            "QSplitter::handle{background:#222; width:4px;}"
-        )
-
-        # 카메라 그리드 컨테이너 — resizeEvent에서 4:3 높이를 강제
-        class _CamContainer(QWidget):
-            """카메라 그리드를 감싸며 4:3 비율을 유지하는 컨테이너."""
-            def hasHeightForWidth(self):
-                return True
-            def heightForWidth(self, w):
-                return w * 3 // 4
-            def resizeEvent(self, e):
-                super().resizeEvent(e)
-                w = e.size().width()
-                target_h = w * 3 // 4
-                if abs(e.size().height() - target_h) > 4:
-                    self.setFixedHeight(target_h)
-
-        self._cam_grid_widget = _CamContainer()
-        sp = QSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        sp.setHeightForWidth(True)
-        self._cam_grid_widget.setSizePolicy(sp)
+        # cam_grid 레이아웃은 런타임에 생성 (.ui에는 레이아웃 없음)
         self.cam_grid = QGridLayout(self._cam_grid_widget)
         self.cam_grid.setSpacing(6)
-        h_splitter.addWidget(self._cam_grid_widget)
 
-        # 우측 패널 — 측정값(위) + 로그(아래) QSplitter
-        right_splitter = QSplitter(Qt.Vertical)
-        right_splitter.setMinimumWidth(220)
-        right_splitter.setMaximumWidth(320)
-        right_splitter.setStyleSheet("QSplitter::handle{background:#222; height:4px;}")
-
-        # ── 측정값 패널 ──
-        self._side_panel = QWidget()
-        self._side_layout = QVBoxLayout(self._side_panel)
-        self._side_layout.setSpacing(6)
-        self._side_layout.setContentsMargins(0, 0, 0, 0)
-        lbl = QLabel("측정값")
-        lbl.setStyleSheet("font-size:11px; font-weight:500; color:#888;")
-        self._side_layout.addWidget(lbl)
-        self._side_layout.addStretch()
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(self._side_panel)
-        scroll.setStyleSheet("border:none;")
-        right_splitter.addWidget(scroll)
-
-        # ── 로그 패널 ──
-        self.log_panel = LogPanel()
-        right_splitter.addWidget(self.log_panel)
-
-        # 초기 비율: 측정값 40% / 로그 60%
-        right_splitter.setStretchFactor(0, 2)
-        right_splitter.setStretchFactor(1, 3)
-
-        h_splitter.addWidget(right_splitter)
-        h_splitter.setStretchFactor(0, 4)   # 카메라 영역 넓게
-        h_splitter.setStretchFactor(1, 1)   # 우측 패널 좁게
-
-        root.addWidget(h_splitter, stretch=1)
+        # 스플리터 초기 비율
+        self.h_splitter.setStretchFactor(0, 4)
+        self.h_splitter.setStretchFactor(1, 1)
+        self.right_splitter.setStretchFactor(0, 1)
+        self.right_splitter.setStretchFactor(1, 1)
 
     def reload_cameras(self, cameras):
         """레시피 카메라 목록에 맞게 뷰 재구성"""
@@ -485,28 +419,12 @@ class InspectionPage(QWidget):
             self.cam_grid.addWidget(view, i // cols, i % cols)
 
     def update_frame(self, frame: InspectionFrame):
-        # 배너
         self.banner.set_result(frame.final_result, frame.ng_reasons)
+        self.judge_banner.set_result(frame.final_result)
 
-        # 카메라 이미지
         for cf in frame.camera_frames:
             idx = cf.camera_index
             if idx < len(self._cam_views):
                 img = cf.result_image if cf.result_image is not None \
                     else cf.image
                 self._cam_views[idx].update_image(img)
-
-        # 측정값 카드 동적 생성/업데이트
-        for var in frame.all_spc_variables:
-            if var.id not in self._measure_cards:
-                card = MeasureValueCard(var.id, var.name)
-                self._measure_cards[var.id] = card
-                # stretch 전에 삽입
-                self._side_layout.insertWidget(
-                    self._side_layout.count() - 1, card
-                )
-            self._measure_cards[var.id].update_value(
-                var.value_mm, var.nominal_mm,
-                var.upper_tol, var.lower_tol,
-                var.in_tolerance,
-            )

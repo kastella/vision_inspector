@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>history_form</class>
+ <widget class="QWidget" name="history_form">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>900</width><height>600</height></rect>
+  </property>
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <property name="leftMargin"><number>12</number></property>
+   <property name="topMargin"><number>12</number></property>
+   <property name="rightMargin"><number>12</number></property>
+   <property name="bottomMargin"><number>12</number></property>
+   <property name="spacing"><number>8</number></property>
+
+   <!-- 필터 행 -->
+   <item>
+    <layout class="QHBoxLayout" name="filter_row">
+     <property name="spacing"><number>8</number></property>
+     <item>
+      <widget class="QLabel"><property name="text"><string>조회:</string></property></widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="_mode_combo">
+       <property name="minimumSize"><size><width>110</width><height>0</height></size></property>
+       <property name="maximumSize"><size><width>110</width><height>16777215</height></size></property>
+       <!-- 아이템 데이터(userData)는 Python에서 addItem으로 주입 -->
+      </widget>
+     </item>
+     <item>
+      <spacer>
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeType"><enum>QSizePolicy::Fixed</enum></property>
+       <property name="sizeHint" stdset="0"><size><width>8</width><height>0</height></size></property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QLabel"><property name="text"><string>기간:</string></property></widget>
+     </item>
+     <item>
+      <widget class="QDateEdit" name="_date_from">
+       <property name="calendarPopup"><bool>true</bool></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QLabel"><property name="text"><string>~</string></property></widget>
+     </item>
+     <item>
+      <widget class="QDateEdit" name="_date_to">
+       <property name="calendarPopup"><bool>true</bool></property>
+      </widget>
+     </item>
+     <item>
+      <spacer>
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeType"><enum>QSizePolicy::Fixed</enum></property>
+       <property name="sizeHint" stdset="0"><size><width>8</width><height>0</height></size></property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QLabel"><property name="text"><string>결과:</string></property></widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="_result_filter">
+       <property name="minimumSize"><size><width>80</width><height>0</height></size></property>
+       <property name="maximumSize"><size><width>80</width><height>16777215</height></size></property>
+       <item><property name="text"><string>전체</string></property></item>
+       <item><property name="text"><string>OK</string></property></item>
+       <item><property name="text"><string>NG</string></property></item>
+      </widget>
+     </item>
+     <item>
+      <spacer>
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeType"><enum>QSizePolicy::Fixed</enum></property>
+       <property name="sizeHint" stdset="0"><size><width>8</width><height>0</height></size></property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QLabel"><property name="text"><string>차량 ID:</string></property></widget>
+     </item>
+     <item>
+      <widget class="QLineEdit" name="_vehicle_filter">
+       <property name="placeholderText"><string>검색...</string></property>
+       <property name="minimumSize"><size><width>120</width><height>0</height></size></property>
+       <property name="maximumSize"><size><width>120</width><height>16777215</height></size></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="_btn_search">
+       <property name="text"><string>조회</string></property>
+       <property name="minimumSize"><size><width>70</width><height>0</height></size></property>
+       <property name="maximumSize"><size><width>70</width><height>16777215</height></size></property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="filter_stretch">
+       <property name="orientation"><enum>Qt::Horizontal</enum></property>
+       <property name="sizeHint" stdset="0"><size><width>40</width><height>20</height></size></property>
+      </spacer>
+     </item>
+     <item>
+      <widget class="QPushButton" name="_btn_excel">
+       <property name="text"><string>Excel 출력</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="_btn_spc">
+       <property name="text"><string>SPC 차트</string></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+
+   <!-- 파일시스템 모드 전용 행 (기본 숨김) -->
+   <item>
+    <widget class="QWidget" name="_fs_row">
+     <property name="visible"><bool>false</bool></property>
+     <layout class="QHBoxLayout" name="fs_layout">
+      <property name="leftMargin"><number>0</number></property>
+      <property name="topMargin"><number>0</number></property>
+      <property name="rightMargin"><number>0</number></property>
+      <property name="bottomMargin"><number>0</number></property>
+      <property name="spacing"><number>6</number></property>
+      <item>
+       <widget class="QLabel"><property name="text"><string>폴더:</string></property></widget>
+      </item>
+      <item>
+       <widget class="QLineEdit" name="_fs_dir">
+        <property name="placeholderText"><string>검사 결과가 저장되는 폴더 경로</string></property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QPushButton" name="btn_fs_browse">
+        <property name="text"><string>찾기</string></property>
+        <property name="minimumSize"><size><width>50</width><height>0</height></size></property>
+        <property name="maximumSize"><size><width>50</width><height>16777215</height></size></property>
+       </widget>
+      </item>
+      <item>
+       <spacer>
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+        <property name="sizeType"><enum>QSizePolicy::Fixed</enum></property>
+        <property name="sizeHint" stdset="0"><size><width>10</width><height>0</height></size></property>
+       </spacer>
+      </item>
+      <item>
+       <widget class="QLabel"><property name="text"><string>패턴:</string></property></widget>
+      </item>
+      <item>
+       <widget class="QLineEdit" name="_fs_pattern">
+        <property name="placeholderText"><string>{vehicle_id}_{ts}_{options}_{result}</string></property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+
+   <!-- 집계 라벨 -->
+   <item>
+    <widget class="QLabel" name="_lbl_summary">
+     <property name="text"><string></string></property>
+     <property name="styleSheet"><string>color:#888; font-size:12px;</string></property>
+    </widget>
+   </item>
+
+   <!-- 결과 테이블 -->
+   <item stretch="1">
+    <widget class="QTableWidget" name="_table">
+     <property name="selectionBehavior"><enum>QAbstractItemView::SelectRows</enum></property>
+     <property name="editTriggers"><set>QAbstractItemView::NoEditTriggers</set></property>
+     <property name="alternatingRowColors"><bool>true</bool></property>
+    </widget>
+   </item>
+
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

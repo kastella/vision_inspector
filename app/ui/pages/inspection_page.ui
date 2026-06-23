@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>inspection_form</class>
+ <widget class="QWidget" name="inspection_form">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>1200</width><height>800</height></rect>
+  </property>
+  <layout class="QVBoxLayout" name="root_layout">
+   <property name="leftMargin"><number>8</number></property>
+   <property name="topMargin"><number>8</number></property>
+   <property name="rightMargin"><number>8</number></property>
+   <property name="bottomMargin"><number>8</number></property>
+   <property name="spacing"><number>6</number></property>
+
+   <!-- OK/NG 배너 -->
+   <item>
+    <widget class="ResultBanner" name="banner">
+     <property name="minimumHeight"><number>44</number></property>
+     <property name="maximumHeight"><number>44</number></property>
+    </widget>
+   </item>
+
+   <!-- 수평 스플리터: 카메라 영역 | 우측 패널 -->
+   <item>
+    <widget class="QSplitter" name="h_splitter">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+     <property name="styleSheet">
+      <string>QSplitter::handle{background:#222; width:4px;}</string>
+     </property>
+
+     <!-- 카메라 그리드 컨테이너 (4:3 비율: _CamContainer 클래스에서 처리) -->
+     <widget class="_CamContainer" name="_cam_grid_widget">
+      <property name="sizePolicy">
+       <sizepolicy hsizetype="Expanding" vsizetype="Preferred">
+        <horstretch>4</horstretch>
+        <verstretch>0</verstretch>
+       </sizepolicy>
+      </property>
+     </widget>
+
+     <!-- 우측 수직 스플리터: 측정값 | 로그 -->
+     <widget class="QSplitter" name="right_splitter">
+      <property name="orientation"><enum>Qt::Vertical</enum></property>
+      <property name="minimumSize">
+       <size><width>220</width><height>0</height></size>
+      </property>
+      <property name="maximumSize">
+       <size><width>320</width><height>16777215</height></size>
+      </property>
+      <property name="styleSheet">
+       <string>QSplitter::handle{background:#222; height:4px;}</string>
+      </property>
+
+      <!-- 종합 판정 결과 대형 디스플레이 -->
+      <widget class="JudgeBanner" name="judge_banner">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+         <horstretch>0</horstretch>
+         <verstretch>1</verstretch>
+        </sizepolicy>
+       </property>
+      </widget>
+
+      <!-- 로그 패널 -->
+      <widget class="LogPanel" name="log_panel"/>
+     </widget>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>ResultBanner</class>
+   <extends>QLabel</extends>
+   <header>app/ui/pages/inspection_page</header>
+  </customwidget>
+  <customwidget>
+   <class>JudgeBanner</class>
+   <extends>QWidget</extends>
+   <header>app/ui/pages/inspection_page</header>
+  </customwidget>
+  <customwidget>
+   <class>LogPanel</class>
+   <extends>QWidget</extends>
+   <header>app/ui/pages/inspection_page</header>
+  </customwidget>
+  <customwidget>
+   <class>_CamContainer</class>
+   <extends>QWidget</extends>
+   <header>app/ui/pages/inspection_page</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

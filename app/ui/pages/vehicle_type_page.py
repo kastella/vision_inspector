@@ -3,15 +3,18 @@ app/ui/pages/vehicle_type_page.py
 차종 관리 탭 — 추가/삭제/편집 (검사 설정은 다른 탭에서 처리)
 """
 from __future__ import annotations
+from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QWidget, QHBoxLayout, QVBoxLayout, QFormLayout,
-    QLabel, QLineEdit, QPushButton, QListWidget, QListWidgetItem,
-    QTableWidget, QTableWidgetItem, QHeaderView,
-    QFrame, QSplitter, QMessageBox, QAbstractItemView,
+    QWidget, QListWidgetItem,
+    QTableWidgetItem, QHeaderView,
+    QMessageBox, QAbstractItemView,
 )
 
 from app.core.vehicle_type import VehicleType, VehicleTypeRepository, VehicleContext
+from app.ui._ui_loader import load_ui
+
+_UI_PATH = Path(__file__).parent / "vehicle_type_page.ui"
 
 
 class VehicleTypePage(QWidget):
@@ -32,129 +35,33 @@ class VehicleTypePage(QWidget):
 
     # ── UI ───────────────────────────────────────
     def _build_ui(self):
-        root = QHBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-
-        splitter = QSplitter(Qt.Horizontal)
-        splitter.addWidget(self._build_left())
-        splitter.addWidget(self._build_right())
-        splitter.setSizes([300, 900])
-        root.addWidget(splitter)
-
-    def _build_left(self) -> QWidget:
-        w = QWidget()
-        w.setMaximumWidth(320)
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(12, 12, 8, 12)
-        lay.setSpacing(6)
-
-        lbl = QLabel("차종 목록")
-        lbl.setStyleSheet("font-size:13px; font-weight:600; color:#c9d1d9;")
-        lay.addWidget(lbl)
-
-        self._list = QListWidget()
+        load_ui(self, _UI_PATH)
+        self.splitter.setSizes([300, 900])
         self._list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self._list.setStyleSheet(
             "QListWidget{border:1px solid #333; border-radius:4px;}"
             "QListWidget::item{padding:8px 12px; font-size:13px;}"
             "QListWidget::item:selected{background:#2a2a3a; color:#aaa9fc;}"
         )
-        self._list.currentRowChanged.connect(self._on_row_changed)
-        lay.addWidget(self._list, stretch=1)
-
-        btn_row = QHBoxLayout()
-        btn_add = QPushButton("+ 추가")
-        btn_add.clicked.connect(self._add_vehicle)
-        btn_del = QPushButton("삭제")
-        btn_del.clicked.connect(self._delete_vehicle)
-        btn_row.addWidget(btn_add)
-        btn_row.addWidget(btn_del)
-        lay.addLayout(btn_row)
-
-        return w
-
-    def _build_right(self) -> QWidget:
-        w = QWidget()
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(16, 16, 16, 16)
-        lay.setSpacing(10)
-
-        lbl = QLabel("차종 상세")
-        lbl.setStyleSheet("font-size:13px; font-weight:600; color:#c9d1d9;")
-        lay.addWidget(lbl)
-
-        detail = QFrame()
-        detail.setFrameShape(QFrame.StyledPanel)
-        form = QFormLayout(detail)
-        form.setContentsMargins(16, 16, 16, 16)
-        form.setSpacing(10)
-
-        self._edit_name       = QLineEdit()
-        self._edit_name.setPlaceholderText("예: 그랜저 IG 2.5 가솔린")
-        self._edit_vin_prefix = QLineEdit()
-        self._edit_vin_prefix.setPlaceholderText("예: KMHXX  (VIN 앞자리 자동 매칭)")
-        self._edit_vin_prefix.setMaxLength(20)
-        self._edit_desc = QLineEdit()
-        self._edit_desc.setPlaceholderText("설명 (선택)")
-
-        form.addRow("차종명:",     self._edit_name)
-        form.addRow("VIN 접두사:", self._edit_vin_prefix)
-        form.addRow("설명:",       self._edit_desc)
-        lay.addWidget(detail)
-
-        # 사양 key-value 테이블
-        specs_lbl = QLabel("사양 항목")
-        specs_lbl.setStyleSheet("font-size:12px; font-weight:600; color:#c9d1d9;")
-        lay.addWidget(specs_lbl)
-
-        self._specs_table = QTableWidget(0, 2)
         self._specs_table.setHorizontalHeaderLabels(["항목", "값"])
         self._specs_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
         self._specs_table.setFixedHeight(150)
         self._specs_table.setSelectionBehavior(QAbstractItemView.SelectRows)
-
-        spec_btn_row = QHBoxLayout()
-        btn_spec_add = QPushButton("+ 행 추가")
-        btn_spec_del = QPushButton("행 삭제")
-        btn_spec_add.setFixedHeight(26)
-        btn_spec_del.setFixedHeight(26)
-        btn_spec_add.clicked.connect(self._spec_add_row)
-        btn_spec_del.clicked.connect(self._spec_del_row)
-        spec_btn_row.addWidget(btn_spec_add)
-        spec_btn_row.addWidget(btn_spec_del)
-        spec_btn_row.addStretch()
-
-        lay.addWidget(self._specs_table)
-        lay.addLayout(spec_btn_row)
-
-        hint = QLabel(
-            "카메라·툴·측정 설정은 우측 탭(카메라 / 검사 설정 / 측정/캘리퍼)에서 편집하세요."
-        )
-        hint.setStyleSheet("font-size:11px; color:#555;")
-        hint.setWordWrap(True)
-        lay.addWidget(hint)
-        lay.addStretch()
-
-        # 액션 버튼
-        action_row = QHBoxLayout()
-        btn_apply = QPushButton("저장")
-        btn_apply.setStyleSheet(
-            "background:#1e3a1e; color:#6fcf6f; font-weight:600; padding:5px 18px;"
-        )
-        btn_apply.clicked.connect(self._apply)
-        self._btn_inspect = QPushButton("▶  이 차종으로 검사 시작")
+        self._btn_inspect.setText("▶  이 차종으로 검사 시작")
         self._btn_inspect.setStyleSheet(
             "background:#2a5298; color:white; font-weight:bold;"
             "border-radius:6px; padding:6px 16px;"
         )
+        self.btn_save.setStyleSheet(
+            "background:#1e3a1e; color:#6fcf6f; font-weight:600; padding:5px 18px;"
+        )
+        self._list.currentRowChanged.connect(self._on_row_changed)
+        self.btn_add.clicked.connect(self._add_vehicle)
+        self.btn_del.clicked.connect(self._delete_vehicle)
+        self.btn_spec_add.clicked.connect(self._spec_add_row)
+        self.btn_spec_del.clicked.connect(self._spec_del_row)
+        self.btn_save.clicked.connect(self._apply)
         self._btn_inspect.clicked.connect(self._start_inspect)
-        action_row.addStretch()
-        action_row.addWidget(btn_apply)
-        action_row.addWidget(self._btn_inspect)
-        lay.addLayout(action_row)
-
-        return w
 
     # ── 목록 ─────────────────────────────────────
     def _refresh_list(self):

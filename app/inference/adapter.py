@@ -2,7 +2,7 @@
 app/inference/adapter.py
 
 ★ 추론 어댑터 ★
-YOLO(OpenCV/ONNX) 결과를 공통 InspectionFrame 형식으로 변환.
+ONNX Runtime 추론 결과를 공통 InspectionFrame 형식으로 변환.
 
 추가 엔진 연동 시 BaseInferenceAdapter 를 상속하여 구현.
 """
@@ -10,10 +10,12 @@ from __future__ import annotations
 import logging
 import time
 from abc import ABC, abstractmethod
+from pathlib import Path
 import numpy as np
 
 from app.core.inspection_result import CameraFrame, DetectionItem
 from app.core.recipe import InferenceConfig
+from app.inference import silence_fd as _silence_fd
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +43,6 @@ class BaseInferenceAdapter(ABC):
     ) -> CameraFrame:
         """
         이미지 추론 후 frame.detections 를 채워서 반환.
-        측정(SPC)은 MeasurementEngine이 별도로 처리.
         """
         ...
 
@@ -52,16 +53,18 @@ class BaseInferenceAdapter(ABC):
 
 
 # ─────────────────────────────────────────────
-# YOLO (ONNX Runtime) 어댑터
+# ONNX Runtime 어댑터 (분류 / 검출)
 # ─────────────────────────────────────────────
-class YoloAdapter(BaseInferenceAdapter):
-    """YOLOv11 ONNX Runtime 추론"""
+class OnnxAdapter(BaseInferenceAdapter):
+    """ONNX Runtime 추론 (분류·검출 모델 자동 판별)"""
 
     def __init__(self, config: InferenceConfig, camera_index: int):
         super().__init__(config, camera_index)
         self._session = None
         self._input_name: str = ""
         self._class_names: list[str] = []
+        # 진단용 — 직전 추론의 raw 최고 점수 / 출력 정보
+        self._diag: dict = {}
 
     def load(self) -> bool:
         model_path = self.config.model_path
@@ -69,31 +72,60 @@ class YoloAdapter(BaseInferenceAdapter):
             logger.info(f"CAM{self.camera_index}: 모델 경로 미설정 — 추론 스킵")
             return True   # 모델 없으면 추론 없이 통과
         try:
-            import onnxruntime as ort
+            with _silence_fd():
+                import onnxruntime as ort   # 첫 import 시 provider 탐색 출력 억제
             providers = self._get_providers()
-            self._session = ort.InferenceSession(
-                str(model_path), providers=providers
-            )
-            self._input_name = self._session.get_inputs()[0].name
-            # ONNX 메타데이터에서 클래스명 읽기 (Ultralytics 내보내기 표준)
+            with _silence_fd():
+                self._session = ort.InferenceSession(
+                    str(model_path), providers=providers
+                )
+            inp = self._session.get_inputs()[0]
+            self._input_name = inp.name
+            # 모델 입력 크기 자동 감지 (NCHW: [N,C,H,W])
+            shape = inp.shape
+            try:
+                h = int(shape[2]) if isinstance(shape[2], int) else 640
+                w = int(shape[3]) if isinstance(shape[3], int) else 640
+                self._input_hw = (h, w)
+            except Exception:
+                self._input_hw = (640, 640)
+            # 메타데이터 로드 (클래스명, ROI, imgsz)
+            self._infer_roi: list[int] = []
             try:
                 import ast
                 meta = self._session.get_modelmeta()
-                names_raw = meta.custom_metadata_map.get("names", "")
+                cmap = meta.custom_metadata_map
+                # 클래스명
+                names_raw = cmap.get("names", "")
                 if names_raw:
                     names_dict = ast.literal_eval(names_raw)
                     self._class_names = [names_dict[i]
                                          for i in sorted(names_dict.keys())]
+                # ROI
+                roi_raw = cmap.get("roi", "")
+                if roi_raw:
+                    self._infer_roi = ast.literal_eval(roi_raw)
+                    logger.info(f"ONNX ROI: {self._infer_roi}")
             except Exception:
-                pass  # 메타데이터 없으면 숫자 ID 사용
+                pass
+            # classes.txt fallback
+            if not self._class_names:
+                classes_txt = Path(str(model_path)).with_name(
+                    Path(str(model_path)).stem + "_classes.txt"
+                )
+                if classes_txt.exists():
+                    self._class_names = [
+                        l.strip() for l in classes_txt.read_text(encoding="utf-8").splitlines()
+                        if l.strip()
+                    ]
             logger.info(
-                f"YOLO 모델 로드: {self.config.model_path} "
+                f"ONNX 모델 로드: {self.config.model_path} "
                 f"classes={len(self._class_names)} providers={providers}"
             )
             return True
         except Exception as e:
-            logger.error(f"YOLO 로드 실패: {e}")
-            return False
+            logger.error(f"ONNX 로드 실패: {e}")
+            raise
 
     def _get_providers(self) -> list[str]:
         import onnxruntime as ort
@@ -121,6 +153,7 @@ class YoloAdapter(BaseInferenceAdapter):
             return frame
         t0 = time.perf_counter()
         try:
+            self._orig_shape = image.shape[:2]  # (h, w)
             input_tensor = self._preprocess(image)
             outputs = self._session.run(None, {self._input_name: input_tensor})
             frame.detections = self._postprocess(
@@ -129,51 +162,200 @@ class YoloAdapter(BaseInferenceAdapter):
                 self.config.iou_threshold,
             )
         except Exception as e:
-            logger.error(f"YOLO 추론 오류: {e}")
+            logger.error(f"ONNX 추론 오류: {e}")
         frame.inference_ms = (time.perf_counter() - t0) * 1000
         return frame
 
     def _preprocess(self, image: np.ndarray) -> np.ndarray:
         import cv2
-        img = cv2.resize(image, (640, 640))
+        img = image
+        # ROI 크롭 (학습 시 ROI가 설정된 경우)
+        roi = getattr(self, '_infer_roi', [])
+        if roi and len(roi) == 4:
+            rx, ry, rw, rh = roi
+            ih, iw = img.shape[:2]
+            x1, y1 = max(0, rx), max(0, ry)
+            x2, y2 = min(iw, rx + rw), min(ih, ry + rh)
+            if x2 > x1 and y2 > y1:
+                img = img[y1:y2, x1:x2]
+        th, tw = getattr(self, '_input_hw', (640, 640))
+
+        # 모델 유형에 따라 전처리 분기
+        if self._is_detect_model():
+            # 검출 모델 (ultralytics): letterbox (비율 유지 + 패딩)
+            img = self._letterbox(img, tw, th)
+        else:
+            # 분류 모델 (torchvision): 직접 resize
+            ih, iw = img.shape[:2]
+            if ih > th or iw > tw:
+                interp = cv2.INTER_AREA
+            else:
+                interp = cv2.INTER_LINEAR
+            img = cv2.resize(img, (tw, th), interpolation=interp)
+
         img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
         img = img.astype(np.float32) / 255.0
         return img.transpose(2, 0, 1)[np.newaxis]
 
+    def _is_detect_model(self) -> bool:
+        """출력 shape으로 검출/분류 모델 판별"""
+        if self._session is None:
+            return False
+        out_shape = self._session.get_outputs()[0].shape
+        return len(out_shape) == 3  # (1, 4+C, N) = detect, (1, C) = classify
+
+    @staticmethod
+    def _letterbox(img: np.ndarray, tw: int, th: int,
+                   color: tuple = (114, 114, 114)) -> np.ndarray:
+        """Ultralytics 스타일 letterbox: 비율 유지 + 패딩"""
+        import cv2
+        ih, iw = img.shape[:2]
+        scale = min(tw / iw, th / ih)
+        nw, nh = int(iw * scale), int(ih * scale)
+        img = cv2.resize(img, (nw, nh), interpolation=cv2.INTER_LINEAR)
+        # 패딩을 stride(32) 배수로 정렬
+        dw, dh = tw - nw, th - nh
+        top, bottom = dh // 2, dh - dh // 2
+        left, right = dw // 2, dw - dw // 2
+        img = cv2.copyMakeBorder(img, top, bottom, left, right,
+                                 cv2.BORDER_CONSTANT, value=color)
+        return img
+
     def _postprocess(
         self, outputs, orig_shape, conf_thr, iou_thr
     ) -> list[DetectionItem]:
-        """YOLOv11 ONNX 출력 파싱 (간략 구현)"""
         detections = []
+        self._diag = {}
         try:
-            pred = outputs[0][0].T          # (num_boxes, 4+num_classes)
+            pred = outputs[0]   # (1, N) 또는 (1, 4+N, num_boxes)
             h, w = orig_shape[:2]
-            sx, sy = w / 640, h / 640
+            self._diag["output_shape"] = tuple(pred.shape)
+            self._diag["output_dtype"] = str(pred.dtype)
 
-            for row in pred:
-                scores = row[4:]
-                conf = float(scores.max())
-                if conf < conf_thr:
-                    continue
-                cls_id = int(scores.argmax())
-                cx, cy, bw, bh = row[:4]
-                x1 = int((cx - bw / 2) * sx)
-                y1 = int((cy - bh / 2) * sy)
-                x2 = int((cx + bw / 2) * sx)
-                y2 = int((cy + bh / 2) * sy)
-                cls_name = (self._class_names[cls_id]
-                            if cls_id < len(self._class_names)
-                            else str(cls_id))
+            # ── 분류 모델: 출력이 (1, num_classes) ──
+            if pred.ndim == 2:
+                logits = pred[0]                      # (num_classes,)
+                import numpy as _np
+                exp = _np.exp(logits - logits.max())
+                probs = exp / exp.sum()               # softmax
+                cls_id = int(probs.argmax())
+                conf = float(probs[cls_id])
+                self._diag["mode"] = "classify"
+                self._diag["raw_max"] = conf
+                if conf >= conf_thr:
+                    cls_name = (self._class_names[cls_id]
+                                if cls_id < len(self._class_names)
+                                else str(cls_id))
+                    detections.append(DetectionItem(
+                        class_id=cls_id,
+                        class_name=cls_name,
+                        confidence=conf,
+                        bbox_px=[0, 0, w, h],   # 분류는 전체 이미지
+                        source="classify",
+                    ))
+                return detections
+
+            # ── 검출 모델: 출력이 (1, 4+num_classes, num_boxes) ──
+            pred = pred[0].T                          # (num_boxes, 4+num_classes)
+            all_scores = pred[:, 4:]
+            max_scores = all_scores.max(axis=1)
+
+            self._diag["mode"] = "detect"
+            self._diag["num_boxes"] = int(pred.shape[0])
+            self._diag["num_classes"] = int(all_scores.shape[1])
+            self._diag["raw_max"] = float(max_scores.max()) if max_scores.size else 0.0
+            self._diag["has_nan"] = bool(np.isnan(max_scores).any())
+            self._diag["score_mean"] = float(max_scores.mean()) if max_scores.size else 0.0
+
+            # conf 필터 (numpy 벡터)
+            mask = max_scores >= conf_thr
+
+            if not mask.any():
+                return detections
+            pred = pred[mask]
+            max_scores = max_scores[mask]
+            cls_ids = pred[:, 4:].argmax(axis=1)
+
+            # cxcywh → xyxy (모델 입력 좌표 → 원본 좌표)
+            th, tw = self._input_hw
+            cx = pred[:, 0]; cy = pred[:, 1]
+            bw_arr = pred[:, 2]; bh_arr = pred[:, 3]
+            px1 = cx - bw_arr / 2
+            py1 = cy - bh_arr / 2
+            px2 = cx + bw_arr / 2
+            py2 = cy + bh_arr / 2
+
+            if self._is_detect_model():
+                # letterbox 역변환: 패딩 제거 + 스케일 복원
+                oh, ow = getattr(self, '_orig_shape', (h, w))
+                scale = min(tw / ow, th / oh)
+                nw, nh = int(ow * scale), int(oh * scale)
+                pad_x, pad_y = (tw - nw) / 2, (th - nh) / 2
+                px1 = (px1 - pad_x) / scale
+                py1 = (py1 - pad_y) / scale
+                px2 = (px2 - pad_x) / scale
+                py2 = (py2 - pad_y) / scale
+            else:
+                # 직접 resize 방식
+                sx, sy = w / tw, h / th
+                px1 *= sx; py1 *= sy; px2 *= sx; py2 *= sy
+
+            # ROI 오프셋 (크롭된 영역 기준 → 원본 기준 복원)
+            roi = getattr(self, '_infer_roi', [])
+            if roi and len(roi) == 4:
+                px1 += roi[0]; py1 += roi[1]
+                px2 += roi[0]; py2 += roi[1]
+
+            x1 = np.clip(px1, 0, w).astype(int)
+            y1 = np.clip(py1, 0, h).astype(int)
+            x2 = np.clip(px2, 0, w).astype(int)
+            y2 = np.clip(py2, 0, h).astype(int)
+            boxes_np = np.stack([x1, y1, x2, y2], axis=1)
+
+            # NMS (numpy)
+            keep = self._nms_np(boxes_np, max_scores, iou_thr)
+            for i in keep:
+                cid = int(cls_ids[i])
+                cls_name = (self._class_names[cid]
+                            if cid < len(self._class_names)
+                            else str(cid))
                 detections.append(DetectionItem(
-                    class_id=cls_id,
+                    class_id=cid,
                     class_name=cls_name,
-                    confidence=conf,
-                    bbox_px=[x1, y1, x2, y2],
-                    source="yolo",
+                    confidence=float(max_scores[i]),
+                    bbox_px=boxes_np[i].tolist(),
+                    source="detect",
                 ))
         except Exception as e:
-            logger.error(f"YOLO 후처리 오류: {e}")
+            logger.error(f"ONNX 후처리 오류: {e}")
         return detections
+
+    @staticmethod
+    def _nms_np(boxes: np.ndarray, scores: np.ndarray, iou_thr: float) -> list[int]:
+        """Numpy NMS — 점수 높은 순으로 정렬, 겹치는 박스 제거"""
+        if len(boxes) == 0:
+            return []
+        x1 = boxes[:, 0].astype(float)
+        y1 = boxes[:, 1].astype(float)
+        x2 = boxes[:, 2].astype(float)
+        y2 = boxes[:, 3].astype(float)
+        areas = (x2 - x1) * (y2 - y1)
+        order = scores.argsort()[::-1]     # 높은 점수 순
+
+        keep = []
+        while order.size > 0:
+            i = order[0]
+            keep.append(int(i))
+            xx1 = np.maximum(x1[i], x1[order[1:]])
+            yy1 = np.maximum(y1[i], y1[order[1:]])
+            xx2 = np.minimum(x2[i], x2[order[1:]])
+            yy2 = np.minimum(y2[i], y2[order[1:]])
+            inter = np.maximum(0, xx2 - xx1) * np.maximum(0, yy2 - yy1)
+            union = areas[i] + areas[order[1:]] - inter
+            iou = inter / np.maximum(union, 1e-6)
+            remaining = np.where(iou < iou_thr)[0]
+            order = order[remaining + 1]
+        return keep
 
     def unload(self):
         self._session = None
@@ -189,15 +371,13 @@ def create_adapter(
     """
     engine 설정값에 따라 적절한 어댑터 반환.
 
-    caliper / blob / pattern 은 Cognex VisionPro SDK(Windows 전용).
+    blob / pattern 은 Cognex VisionPro SDK(Windows 전용).
     비-Windows 환경에서는 UI 단계에서 선택이 차단되므로 여기에는 도달하지 않음.
     """
     if config.engine == "yolo":
-        return YoloAdapter(config, camera_index)
+        return OnnxAdapter(config, camera_index)
     elif config.engine == "barcode":
         return _BarcodeAdapter(config, camera_index)
-    elif config.engine == "caliper":
-        return _CognexCaliperAdapter(config, camera_index)
     elif config.engine == "blob":
         return _CognexBlobAdapter(config, camera_index)
     elif config.engine == "pattern":
@@ -271,166 +451,6 @@ def _draw_cognex_hud(overlay, lines: list, color, cv2_mod) -> None:
         y = pad + line_h * i + line_h - pad
         cv2_mod.putText(overlay, line, (pad, y),
                         font, scale, color, thickness, cv2_mod.LINE_AA)
-
-
-# ─────────────────────────────────────────────
-# Cognex Caliper 어댑터 (CogCaliperTool)
-# ─────────────────────────────────────────────
-class _CognexCaliperAdapter(BaseInferenceAdapter):
-    """
-    Cognex VisionPro CogCaliperTool 래퍼 — Windows 전용.
-
-    config.roi      = [x1, y1, x2, y2]  캘리퍼 중심선 두 끝점 (이미지 좌표)
-    config.px_per_mm                     픽셀/mm 배율 (캘리브레이션값)
-    config.ok_classes (key=val 형식):
-      threshold1=30   엣지 대비 임계값 (CogCaliperRunParams.ContrastThreshold)
-      nominal=10.0    기준 치수 (mm)
-      upper=0.5       상한 공차 (mm)
-      lower=0.5       하한 공차 (mm)
-
-    의존성: pythonnet (pip install pythonnet),
-            Cognex VisionPro 설치 (Windows 전용)
-    """
-
-    _OK_COLOR = (0, 220, 60)
-    _NG_COLOR = (0, 60, 220)
-
-    def load(self) -> bool:
-        try:
-            import clr  # type: ignore[import]
-            _add_visionpro_path()
-            clr.AddReference("Cognex.VisionPro")
-            clr.AddReference("Cognex.VisionPro.Caliper")
-            from Cognex.VisionPro.Caliper import CogCaliperTool  # noqa  # type: ignore[import]
-            logger.info("CognexCaliperAdapter: VisionPro Caliper DLL 로드 완료")
-            return True
-        except Exception as e:
-            logger.error(f"CognexCaliperAdapter 로드 실패: {e}")
-            return False
-
-    def infer(self, image: np.ndarray, frame: CameraFrame) -> CameraFrame:
-        import cv2, math, time
-
-        t0 = time.perf_counter()
-        overlay = (frame.result_image.copy()
-                   if frame.result_image is not None else image.copy())
-
-        roi = self.config.roi
-        kv  = _parse_kv(self.config.ok_classes)
-
-        thr1    = int(kv.get("threshold1", 30))
-        nominal = float(kv.get("nominal", 0.0))
-        upper   = float(kv.get("upper", 0.5))
-        lower   = float(kv.get("lower", 0.5))
-        px_mm   = max(self.config.px_per_mm, 0.001)
-
-        if len(roi) != 4:
-            logger.warning("CognexCaliper: ROI(선분) 미설정")
-            frame.result_image = overlay
-            return frame
-
-        x1, y1, x2, y2 = [int(v) for v in roi]
-        dx, dy = x2 - x1, y2 - y1
-        length = math.hypot(dx, dy)
-
-        if length < 2:
-            frame.result_image = overlay
-            return frame
-
-        try:
-            import clr  # type: ignore[import]
-            from Cognex.VisionPro.Caliper import CogCaliperTool  # type: ignore[import]
-            from Cognex.VisionPro import CogRectangleAffine  # type: ignore[import]
-
-            cog_img = _np_bgr_to_cog8(image)
-            tool = CogCaliperTool()
-            tool.InputImage = cog_img
-
-            # 중심선 방향으로 정렬된 직사각형 영역 설정 (폭 40 px)
-            angle = math.atan2(dy, dx)
-            region = CogRectangleAffine()
-            region.CenterX = (x1 + x2) / 2.0
-            region.CenterY = (y1 + y2) / 2.0
-            region.SideXLength = length
-            region.SideYLength = 40.0
-            region.Rotation    = angle
-            tool.Region = region
-
-            tool.RunParams.ContrastThreshold = thr1
-            tool.RunParams.ExpectedLineCount = 2    # E1 + E2 (양쪽 캘리퍼)
-
-            tool.Run()
-
-            # P1에 가장 가까운 엣지 → E1, P2에 가장 가까운 엣지 → E2
-            dist_px = 0.0
-            ep1 = ep2 = None
-            if tool.Results is not None and len(tool.Results) > 0:
-                edges = [(float(r.PositionX), float(r.PositionY))
-                         for r in tool.Results]
-                ref1, ref2 = (x1, y1), (x2, y2)
-                ep1 = min(edges, key=lambda p: math.hypot(p[0]-ref1[0], p[1]-ref1[1]))
-                ep2 = min(edges, key=lambda p: math.hypot(p[0]-ref2[0], p[1]-ref2[1]))
-                dist_px = math.hypot(ep2[0]-ep1[0], ep2[1]-ep1[1])
-
-            dist_mm = dist_px / px_mm
-            in_tol  = ((nominal - lower) <= dist_mm <= (nominal + upper)
-                       if nominal > 0 else True)
-            color   = self._OK_COLOR if in_tol else self._NG_COLOR
-
-            # 오버레이
-            if ep1 and ep2:
-                cv2.line(overlay, (int(ep1[0]), int(ep1[1])),
-                         (int(ep2[0]), int(ep2[1])), color, 2)
-                for pt in (ep1, ep2):
-                    cv2.circle(overlay, (int(pt[0]), int(pt[1])), 5, color, -1)
-                mx = int((ep1[0]+ep2[0])/2)
-                my = int((ep1[1]+ep2[1])/2) - 12
-                cv2.putText(overlay, f"{dist_mm:.3f} mm",
-                            (mx - 30, my), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.6, color, 1, cv2.LINE_AA)
-
-            # 가이드라인 (회색)
-            cv2.line(overlay, (x1, y1), (x2, y2), (80, 80, 80), 1, cv2.LINE_AA)
-
-            verdict = "OK" if in_tol else "NG"
-            _draw_cognex_hud(overlay, [
-                f"CALIPER [Cognex]  {verdict}",
-                f"측정값: {dist_mm:.3f} mm",
-                f"기준:   {nominal:.3f} mm" if nominal > 0 else "기준:   —",
-                f"공차:   +{upper} / -{lower} mm",
-            ], color, cv2)
-
-            # SpcVariable
-            from app.core.inspection_result import SpcVariable
-            frame.spc_variables.append(SpcVariable(
-                id=f"CAL{self.camera_index}",
-                name="caliper",
-                value_mm=dist_mm,
-                nominal_mm=nominal,
-                upper_tol=upper,
-                lower_tol=lower,
-                in_tolerance=in_tol,
-                edge_px=[list(ep1), list(ep2)] if ep1 and ep2 else [],
-                source="cognex",
-            ))
-
-            frame.detections.append(DetectionItem(
-                class_id=0,
-                class_name=f"{dist_mm:.3f}mm",
-                confidence=1.0 if in_tol else 0.0,
-                bbox_px=[min(x1,x2), min(y1,y2), max(x1,x2), max(y1,y2)],
-                source="cognex",
-            ))
-
-        except Exception as e:
-            logger.exception(f"CognexCaliperAdapter.infer 오류: {e}")
-
-        frame.result_image = overlay
-        frame.inference_ms = (time.perf_counter() - t0) * 1000
-        return frame
-
-    def unload(self):
-        pass
 
 
 # ─────────────────────────────────────────────

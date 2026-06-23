@@ -25,13 +25,10 @@ class CameraConfig:
     enabled: bool = True
     # 카메라별 검사 항목 선택
     use_inference:   bool = False   # AI 추론 (YOLO)
-    use_measurement: bool = False   # OpenCV 측정/캘리퍼
     use_ocr:         bool = False   # OCR
-    # 캘리브레이션 (렌즈 스펙 기반 자동 계산 또는 수동 설정)
-    focal_length_mm:    float = 0.0   # 렌즈 초점거리 (mm)
-    sensor_width_mm:    float = 0.0   # 센서 폭 (mm)  — 0이면 미설정
-    working_distance_mm: float = 0.0  # 작업거리 (mm)
-    px_per_mm:          float = 0.0   # px/mm (0이면 자동 계산 또는 미설정)
+    # 바이패스 — 설정 시 해당 카메라는 실제 검사 생략하고 결과를 강제
+    # "" = 바이패스 없음, "OK" = 강제 OK, "NG" = 강제 NG
+    bypass_result:   str = ""
 
 
 # ─────────────────────────────────────────────
@@ -46,7 +43,6 @@ class InferenceConfig:
     device: str = "auto"
     roi: list = field(default_factory=list)
     ok_classes: list = field(default_factory=list)
-    px_per_mm: float = 1.0   # 픽셀/mm — 캘리퍼 치수 변환용
 
 
 # ─────────────────────────────────────────────
@@ -57,7 +53,7 @@ class InspectionTool:
     id: str = ""                    # 고유 ID (예: "T1")
     name: str = ""                  # 표시명 (예: "ALC 코드 검사")
     camera_index: int = 0
-    engine: str = "yolo"            # yolo | barcode | caliper | pattern | none
+    engine: str = "yolo"            # yolo | barcode | pattern | none
     model_path: str = ""            # 추론 모델 경로 (.onnx / .pt)
     ok_classes: list = field(default_factory=list)   # 항상 OK 클래스 목록
     spec_key: str = ""              # VehicleType.specs 연결 키
@@ -65,42 +61,9 @@ class InspectionTool:
     iou_threshold: float = 0.45
     device: str = "auto"
     roi: list = field(default_factory=list)          # [x,y,w,h] 선택적
-
-
-# ─────────────────────────────────────────────
-# 측정 항목 — 캘리퍼/원/각도
-# ─────────────────────────────────────────────
-@dataclass
-class MeasurementItem:
-    id: str = ""                    # "M1", "M2" ...
-    name: str = ""                  # 사용자 표시명
-    type: str = "caliper"           # caliper | circle | angle | area
-    camera_index: int = 0
-
-    # 캘리퍼: 두 점 (픽셀 좌표)
-    p1: list = field(default_factory=lambda: [0, 0])
-    p2: list = field(default_factory=lambda: [0, 0])
-    # 원: 중심 + 반경 (픽셀)
-    center: list = field(default_factory=lambda: [0, 0])
-    radius_px: float = 0.0
-    # 각도: 세 점
-    p_vertex: list = field(default_factory=lambda: [0, 0])
-    p_arm1:   list = field(default_factory=lambda: [0, 0])
-    p_arm2:   list = field(default_factory=lambda: [0, 0])
-
-    # 공차 (mm)
-    nominal_mm: float = 0.0
-    upper_tol: float = 0.5
-    lower_tol: float = 0.5
-
-    # SPC 활성화
-    spc_enabled: bool = True
-    spc_subgroup: int = 5           # X̄-R 서브그룹 크기
-
-    # 엣지 탐색 파라미터
-    edge_threshold1: int = 50
-    edge_threshold2: int = 150
-    subpixel: bool = True
+    # 검출 결과 박스 중심을 (0,0)으로 한 상대 ROI [dx, dy, w, h] (픽셀)
+    # 비어 있으면 크롭 비활성. 수집 모드 ON일 때만 실제로 저장됨.
+    crop_offset: list = field(default_factory=list)
 
 
 # ─────────────────────────────────────────────
@@ -162,9 +125,21 @@ class JudgementConfig:
     # 차량 DB 비교 필드
     vehicle_db_path: str = "vehicle_db/vehicles.json"
     vehicle_id_field: str = "ocr_result"     # 차량 DB 조회 키
-    # NG 이미지 저장
+    # NG / OK 이미지 저장
     save_ng_image: bool = True
     save_ok_image: bool = False
+    # ── 결과 저장 경로 / 파일명 패턴 ────────────────
+    # 비어 있으면 DatabaseConfig.image_dir 사용
+    save_dir: str = ""
+    # 지원 토큰:
+    #   {vehicle_id} {ts} {date} {time} {yyyy} {mm} {dd} {HH} {MM} {SS}
+    #   {result} {recipe} {seq} {options}
+    filename_pattern: str = "{vehicle_id}_{ts}_{options}_{result}"
+    # {options} 토큰에 채워 넣을 차량 사양 키 목록 (콤마 구분)
+    # 예: ["alc_code", "219_option"]
+    option_keys: list = field(default_factory=list)
+    # 분류 학습용 크롭 데이터셋 루트 (비면 image_dir 하위 'crops' 사용)
+    crop_dataset_dir: str = ""
 
 
 # ─────────────────────────────────────────────
@@ -177,10 +152,8 @@ class Recipe:
     cameras: list = field(default_factory=list)          # list[CameraConfig]
     inferences: list = field(default_factory=list)       # list[InferenceConfig] (하위호환)
     tools: list = field(default_factory=list)            # list[InspectionTool]
-    measurements: list = field(default_factory=list)     # list[MeasurementItem]
     ocr: OcrConfig = field(default_factory=OcrConfig)
     judgement: JudgementConfig = field(default_factory=JudgementConfig)
-    px_per_mm: list = field(default_factory=list)        # list[float]
     triggers: list = field(default_factory=list)         # list[TriggerItem]
 
     pass  # I/O는 VehicleTypeRepository 에서 처리

@@ -1,23 +1,27 @@
 """
 app/ui/pages/setup_page.py
-레시피 설정 화면 — 측정 캘리퍼 드래그 설정 포함
+레시피 설정 화면
 """
 from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QVBoxLayout, QListWidget, QListView,
-    QListWidgetItem, QStackedWidget, QLabel, QPushButton,
+    QListWidgetItem, QStackedWidget, QLabel, QPushButton, QToolButton,
     QFormLayout, QLineEdit, QDoubleSpinBox, QCheckBox,
     QComboBox, QSpinBox, QTableWidget, QTableWidgetItem,
     QHeaderView, QSplitter, QFrame, QMessageBox, QFileDialog,
-    QScrollArea, QTextEdit, QSizePolicy, QAbstractItemView,
+    QScrollArea, QTextEdit, QPlainTextEdit, QSizePolicy, QAbstractItemView, QMenu,
 )
-from PySide6.QtCore import Qt, Signal, QThread, QObject, QRect, QPoint, QEvent
+from app.ui._ui_loader import load_ui
+
+_UI_PATH = Path(__file__).parent / "setup_page.ui"
+from PySide6.QtCore import Qt, Signal, QThread, QObject, QRect, QPoint, QEvent, QSettings
 from PySide6.QtGui import QPixmap, QImage, QPainter, QPen, QColor, QFont
 import numpy as np
 
-from app.core.recipe import Recipe, MeasurementItem, CameraConfig
+from app.core.recipe import Recipe, CameraConfig
+from app.core.last_dir import open_file, open_files, open_dir
 
 
 # ── 수동 검사 추론 워커 ─────────────────────────────────
@@ -40,60 +44,58 @@ class _InferWorker(QObject):
 
     def run(self):
         try:
-            from ultralytics import YOLO
             import cv2
 
-            model = YOLO(self.model_path)
+            if not self.model_path.lower().endswith(".onnx"):
+                self.error.emit("ONNX 모델(.onnx)만 지원됩니다.")
+                return
+
             raw = np.frombuffer(Path(self.img_path).read_bytes(), dtype=np.uint8)
             img = cv2.imdecode(raw, cv2.IMREAD_COLOR)
             if img is None:
                 self.error.emit("이미지를 읽을 수 없습니다.")
                 return
 
-            # ultralytics는 "auto" 미지원 → 빈 문자열로 자동 감지
-            device = "" if self.device == "auto" else self.device
-            results = model.predict(
-                img,
-                conf=self.conf,
-                iou=self.iou,
-                device=device,
-                verbose=False,
+            from app.inference.adapter import OnnxAdapter
+            from app.core.recipe import InferenceConfig
+            from app.core.inspection_result import CameraFrame
+            cfg = InferenceConfig(
+                engine="yolo",
+                model_path=self.model_path,
+                device=self.device,
+                confidence_threshold=self.conf,
+                iou_threshold=self.iou,
             )
-            r = results[0]
+            adapter = OnnxAdapter(cfg, camera_index=0)
+            ok = adapter.load()
+            if not ok:
+                self.error.emit(f"ONNX 모델 로드 실패: {self.model_path}")
+                return
+            frame = adapter.infer(
+                img, CameraFrame(camera_index=0, camera_label="setup", image=img)
+            )
+            dets = frame.detections
             overlay = img.copy()
             detections = []
+            top_cls = None
 
-            if r.boxes is not None and len(r.boxes):
-                # Detection task
-                names = model.names
-                for box in r.boxes:
-                    cls_id = int(box.cls[0])
-                    cls_name = names[cls_id]
-                    conf_val = float(box.conf[0])
-                    x1, y1, x2, y2 = [int(v) for v in box.xyxy[0]]
-                    detections.append((cls_name, conf_val, x1, y1, x2, y2))
-                    ok = not self.ok_classes or cls_name in self.ok_classes
-                    color = (0, 200, 0) if ok else (0, 0, 220)
+            for d in dets:
+                cls_name, conf_val = d.class_name, d.confidence
+                x1, y1, x2, y2 = d.bbox_px
+                detections.append((cls_name, conf_val, x1, y1, x2, y2))
+                is_ok = not self.ok_classes or cls_name in self.ok_classes
+                color = (0, 200, 0) if is_ok else (0, 0, 220)
+                if d.source == "classify":
+                    cv2.putText(overlay, f"{cls_name}  {conf_val:.2f}",
+                                (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.0, color, 2)
+                else:
                     cv2.rectangle(overlay, (x1, y1), (x2, y2), color, 2)
                     cv2.putText(overlay, f"{cls_name} {conf_val:.2f}",
-                                (x1, y1 - 6),
+                                (x1, max(y1 - 6, 14)),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 1)
-                top_cls = detections[0][0] if detections else None
-            elif r.probs is not None:
-                # Classification task
-                names = model.names
-                top_idx = int(r.probs.top1)
-                top_conf = float(r.probs.top1conf)
-                top_cls = names[top_idx]
-                detections.append((top_cls, top_conf, 0, 0, 0, 0))
-                ok = not self.ok_classes or top_cls in self.ok_classes
-                color = (0, 200, 0) if ok else (0, 0, 220)
-                cv2.putText(overlay, f"{top_cls}  {top_conf:.2f}",
-                            (10, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.0, color, 2)
-            else:
-                top_cls = None
+                if top_cls is None:
+                    top_cls = cls_name
 
-            # 판정
             if not self.ok_classes:
                 verdict = "판정 기준 없음"
             elif top_cls and top_cls in self.ok_classes:
@@ -109,19 +111,17 @@ class _InferWorker(QObject):
 
 
 class _AdapterWorker(QObject):
-    """YOLO 이외의 엔진(OCR, barcode, blob 등) 수동 검사 워커.
+    """딥러닝 이외의 엔진(OCR, barcode, blob 등) 수동 검사 워커.
     loaded_engine: 외부에서 이미 로드된 엔진 — None이면 내부에서 로드.
     """
     done     = Signal(object, list, str)
     error    = Signal(str)
     finished = Signal()
 
-    def __init__(self, tool, img_path: str, px_per_mm: float = 1.0,
-                 loaded_engine=None):
+    def __init__(self, tool, img_path: str, loaded_engine=None):
         super().__init__()
         self.tool          = tool
         self.img_path      = img_path
-        self.px_per_mm     = px_per_mm
         self.loaded_engine = loaded_engine   # 캐시된 엔진 (없으면 None)
 
     def run(self):
@@ -210,7 +210,6 @@ class _AdapterWorker(QObject):
                     device=t.device,
                     roi=list(getattr(t, "roi", [])),
                     ok_classes=list(t.ok_classes),
-                    px_per_mm=self.px_per_mm,
                 )
                 adapter = self.loaded_engine
                 if adapter is None:
@@ -232,7 +231,7 @@ class _AdapterWorker(QObject):
             self.finished.emit()
 
 
-def _run_adapter_sync(tool, img_path: str, px_per_mm: float):
+def _run_adapter_sync(tool, img_path: str):
     """
     OCR / barcode / blob 등 어댑터 엔진을 메인 스레드에서 동기 실행.
     결과: (overlay_np, detections, verdict)
@@ -305,7 +304,6 @@ def _run_adapter_sync(tool, img_path: str, px_per_mm: float):
             device=t.device,
             roi=list(getattr(t, "roi", [])),
             ok_classes=list(t.ok_classes),
-            px_per_mm=px_per_mm,
         )
         adapter = create_adapter(inf_cfg, camera_index=0)
         adapter.load()
@@ -335,7 +333,7 @@ class _InteractiveView(QWidget):
     def __init__(self):
         super().__init__()
         self.setMinimumSize(400, 300)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
         self.setAttribute(Qt.WA_AcceptTouchEvents, True)
@@ -360,6 +358,12 @@ class _InteractiveView(QWidget):
         self._draw_start: tuple | None = None
         self._draw_end:   tuple | None = None
         self._existing: list | None = None
+
+    def hasHeightForWidth(self) -> bool:
+        return True
+
+    def heightForWidth(self, w: int) -> int:
+        return w * 3 // 4
 
     # ── 공개 API ──────────────────────────────────
     def set_mode(self, mode: str, existing_coords: list | None = None):
@@ -594,7 +598,8 @@ class SetupPage(QWidget):
             self.recipe = vehicle_type
         self._infer_thread: QThread | None = None
         self._infer_worker = None
-        self._last_browse_dir: str = ""   # 마지막으로 열었던 폴더 기억
+        self._settings = QSettings("VisionInspector", "SetupPage")
+        self._last_browse_dir: str = self._settings.value("manual_last_dir", "")
         # 엔진 캐시 — 설정이 같으면 재로드 없이 재사용
         self._cached_engine = None        # OcrEngine | BaseInferenceAdapter
         self._cached_engine_key: str = ""
@@ -602,44 +607,20 @@ class SetupPage(QWidget):
         self.load_recipe(self.recipe)
 
     def _build_ui(self):
-        layout = QHBoxLayout(self)
-        layout.setSpacing(0)
-        layout.setContentsMargins(0, 0, 0, 0)
-
-        # 좌측 탭 네비게이션
-        self._nav = QListWidget()
-        self._nav.setFixedWidth(160)
-        self._nav.setStyleSheet(
-            "QListWidget{border:none; border-right:1px solid #333;}"
-            "QListWidget::item{padding:10px 16px; font-size:13px;}"
-            "QListWidget::item:selected{background:#2a2a3a; color:#aaa9fc;}"
-        )
-        for item_text in [
-            "🚗  차종",
-            "📷  카메라",
-            "🔍  검사 설정",
-            "📏  측정/캘리퍼",
-            "⚡  트리거",
-            "✅  판정 조건",
-            "🔌  소켓/출력",
-        ]:
-            self._nav.addItem(QListWidgetItem(item_text))
+        load_ui(self, _UI_PATH)
+        self._nav.setFixedWidth(110)
         self._nav.setCurrentRow(0)
 
-        # 우측 스택 패널
-        self._stack = QStackedWidget()
+        # 우측 스택 패널 — 동적 페이지 삽입
         self._stack.addWidget(self._build_vehicle_type_panel())  # 0
         self._stack.addWidget(self._build_camera_panel())        # 1
         self._stack.addWidget(self._build_inspect_panel())       # 2
-        self._stack.addWidget(self._build_measurement_panel())   # 3
-        self._stack.addWidget(self._build_trigger_panel())       # 4
-        self._stack.addWidget(self._build_judgement_panel())     # 5
-        self._stack.addWidget(self._build_socket_panel())        # 6
+        self._stack.addWidget(self._build_trigger_panel())       # 3
+        self._stack.addWidget(self._build_judgement_panel())     # 4
+        self._stack.addWidget(self._build_socket_panel())        # 5
+        self._stack.addWidget(self._build_tool_library_panel())  # 6
 
         self._nav.currentRowChanged.connect(self._stack.setCurrentIndex)
-
-        layout.addWidget(self._nav)
-        layout.addWidget(self._stack)
 
     def _build_vehicle_type_panel(self) -> QWidget:
         from app.ui.pages.vehicle_type_page import VehicleTypePage
@@ -652,100 +633,6 @@ class SetupPage(QWidget):
     def select_by_vin(self, vin: str):
         """main_window에서 VIN 감지 시 호출"""
         self._vehicle_type_page.select_by_vin(vin)
-
-    # ─────────────────────────────────────────
-    # 측정/캘리퍼 패널 (핵심)
-    # ─────────────────────────────────────────
-    def _build_measurement_panel(self) -> QWidget:
-        w = QWidget()
-        layout = QVBoxLayout(w)
-        layout.setContentsMargins(16, 16, 16, 16)
-
-        # 도구 선택 툴바
-        toolbar = QHBoxLayout()
-        toolbar.addWidget(QLabel("도구:"))
-        self._tool_combo = QComboBox()
-        self._tool_combo.addItems(["캘리퍼", "원/홀", "각도"])
-        toolbar.addWidget(self._tool_combo)
-        toolbar.addSpacing(16)
-        self._btn_add_measure = QPushButton("+ 항목 추가")
-        self._btn_del_measure = QPushButton("선택 삭제")
-        self._btn_calibrate = QPushButton("캘리브레이션")
-        toolbar.addWidget(self._btn_add_measure)
-        toolbar.addWidget(self._btn_del_measure)
-        toolbar.addWidget(self._btn_calibrate)
-        toolbar.addStretch()
-        layout.addLayout(toolbar)
-
-        # 측정 항목 테이블
-        self._measure_table = QTableWidget()
-        self._measure_table.setColumnCount(8)
-        self._measure_table.setHorizontalHeaderLabels([
-            "ID", "이름", "유형", "기준(mm)",
-            "상한공차", "하한공차", "SPC", "카메라"
-        ])
-        self._measure_table.horizontalHeader().setSectionResizeMode(
-            QHeaderView.Stretch
-        )
-        self._measure_table.setSelectionBehavior(
-            QTableWidget.SelectRows
-        )
-        self._measure_table.setMaximumHeight(200)
-        layout.addWidget(self._measure_table)
-
-        # 선택 항목 상세 편집
-        detail_frame = QFrame()
-        detail_frame.setFrameShape(QFrame.StyledPanel)
-        detail_layout = QFormLayout(detail_frame)
-        detail_layout.setContentsMargins(12, 12, 12, 12)
-
-        self._me_id = QLineEdit()
-        self._me_name = QLineEdit()
-        self._me_nominal = QDoubleSpinBox()
-        self._me_nominal.setRange(0, 9999)
-        self._me_nominal.setDecimals(3)
-        self._me_upper = QDoubleSpinBox()
-        self._me_upper.setRange(0, 100)
-        self._me_upper.setDecimals(3)
-        self._me_lower = QDoubleSpinBox()
-        self._me_lower.setRange(0, 100)
-        self._me_lower.setDecimals(3)
-        self._me_spc = QCheckBox("SPC 활성화")
-        self._me_cam = QSpinBox()
-        self._me_cam.setRange(0, 3)
-
-        detail_layout.addRow("ID:", self._me_id)
-        detail_layout.addRow("이름:", self._me_name)
-        detail_layout.addRow("기준값 (mm):", self._me_nominal)
-        detail_layout.addRow("상한 공차:", self._me_upper)
-        detail_layout.addRow("하한 공차:", self._me_lower)
-        detail_layout.addRow("카메라 인덱스:", self._me_cam)
-        detail_layout.addRow("", self._me_spc)
-
-        layout.addWidget(detail_frame)
-
-        # 저장 버튼
-        btn_row = QHBoxLayout()
-        self._btn_apply_measure = QPushButton("적용")
-        self._btn_save = QPushButton("레시피 저장")
-        self._btn_save.setStyleSheet(
-            "background:#2a3a7a; color:#aaa9fc; font-weight:500; padding:6px 20px;"
-        )
-        btn_row.addStretch()
-        btn_row.addWidget(self._btn_apply_measure)
-        btn_row.addWidget(self._btn_save)
-        layout.addLayout(btn_row)
-
-        # 연결
-        self._btn_add_measure.clicked.connect(self._add_measure_item)
-        self._btn_del_measure.clicked.connect(self._del_measure_item)
-        self._btn_apply_measure.clicked.connect(self._apply_measure_edit)
-        self._btn_save.clicked.connect(self._save_recipe)
-        self._measure_table.currentItemChanged.connect(
-            lambda cur, _: self._on_measure_row_selected(self._measure_table.row(cur)) if cur else None
-        )
-
-        return w
 
     def _build_camera_panel(self) -> QWidget:
         """카메라 하드웨어 설정 전용 (시리얼·트리거·해상도 등)"""
@@ -812,8 +699,12 @@ class SetupPage(QWidget):
         self._cam_trigger.addItems(["software", "hardware"])
         self._cam_enabled = QCheckBox("활성화")
         self._cam_enabled.setChecked(True)
-        self._cam_use_measurement = QCheckBox("측정/캘리퍼")
         self._cam_use_ocr         = QCheckBox("OCR")
+        self._cam_bypass = QComboBox()
+        self._cam_bypass.addItems(["사용 안 함", "강제 OK", "강제 NG"])
+        self._cam_bypass.setToolTip(
+            "이 카메라 검사를 건너뛰고 결과를 강제합니다. (테스트용)"
+        )
         self._cam_ocr_target = QCheckBox("차대번호 조회 OCR 카메라로 지정")
         self._cam_ocr_target.setStyleSheet("color:#aaa9fc; font-weight:500;")
 
@@ -829,7 +720,6 @@ class SetupPage(QWidget):
         off_row.addWidget(self._cam_offset_y)
 
         insp_row = QHBoxLayout()
-        insp_row.addWidget(self._cam_use_measurement)
         insp_row.addWidget(self._cam_use_ocr)
         insp_row.addStretch()
 
@@ -842,56 +732,10 @@ class SetupPage(QWidget):
         form.addRow("트리거 모드:", self._cam_trigger)
         form.addRow("",             self._cam_enabled)
         form.addRow("검사 항목:",   insp_row)
+        form.addRow("바이패스:",    self._cam_bypass)
         form.addRow("",             self._cam_ocr_target)
 
         outer.addWidget(cam_frame)
-
-        # ── 캘리브레이션 섹션 ─────────────────────
-        calib_frame = QFrame()
-        calib_frame.setFrameShape(QFrame.StyledPanel)
-        calib_form = QFormLayout(calib_frame)
-        calib_form.setContentsMargins(12, 10, 12, 10)
-        calib_form.setSpacing(7)
-
-        calib_hdr = QLabel("캘리브레이션 (px/mm)")
-        calib_hdr.setStyleSheet("font-size:12px; font-weight:600; color:#aaa9fc;")
-        calib_form.addRow(calib_hdr)
-
-        # 렌즈 스펙 자동 계산
-        self._cam_focal = QDoubleSpinBox()
-        self._cam_focal.setRange(0, 9999); self._cam_focal.setDecimals(2)
-        self._cam_focal.setSuffix(" mm"); self._cam_focal.setSpecialValueText("미설정")
-
-        self._cam_sensor_w = QDoubleSpinBox()
-        self._cam_sensor_w.setRange(0, 999); self._cam_sensor_w.setDecimals(3)
-        self._cam_sensor_w.setSuffix(" mm"); self._cam_sensor_w.setSpecialValueText("미설정")
-
-        self._cam_wd = QDoubleSpinBox()
-        self._cam_wd.setRange(0, 99999); self._cam_wd.setDecimals(1)
-        self._cam_wd.setSuffix(" mm"); self._cam_wd.setSpecialValueText("미설정")
-
-        btn_auto_calc = QPushButton("자동 계산")
-        btn_auto_calc.setFixedWidth(80)
-        btn_auto_calc.clicked.connect(self._calib_auto_calc)
-
-        self._cam_px_per_mm = QDoubleSpinBox()
-        self._cam_px_per_mm.setRange(0, 99999); self._cam_px_per_mm.setDecimals(4)
-        self._cam_px_per_mm.setSuffix(" px/mm"); self._cam_px_per_mm.setSpecialValueText("미설정")
-
-        btn_manual_calib = QPushButton("참조물 캘리브레이션…")
-        btn_manual_calib.clicked.connect(self._calib_manual)
-
-        calc_row = QHBoxLayout()
-        calc_row.addWidget(self._cam_px_per_mm, stretch=1)
-        calc_row.addWidget(btn_auto_calc)
-
-        calib_form.addRow("초점거리:",  self._cam_focal)
-        calib_form.addRow("센서 폭:",   self._cam_sensor_w)
-        calib_form.addRow("작업거리:",  self._cam_wd)
-        calib_form.addRow("px/mm:",     calc_row)
-        calib_form.addRow("",           btn_manual_calib)
-
-        outer.addWidget(calib_frame)
 
         # ── 더미 이미지 ──────────────────────────
         dummy_frame = QFrame()
@@ -940,23 +784,49 @@ class SetupPage(QWidget):
     # ── 검사 설정 패널 (툴 구성 + 수동 검사) ────────
     def _build_inspect_panel(self) -> QWidget:
         splitter = QSplitter(Qt.Horizontal)
-        splitter.addWidget(self._build_tool_config_pane())
-        splitter.addWidget(self._build_manual_panel())
-        splitter.setSizes([440, 580])
+        left = self._build_tool_config_pane()
+        left.setMaximumWidth(360)
+        splitter.addWidget(left)
+        self._manual_slot = self._build_manual_panel()
+        splitter.addWidget(self._manual_slot)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([260, 1400])
+        self._inspect_splitter = splitter
         return splitter
 
+    def attach_manual_panel(self, widget: QWidget):
+        """오른쪽 영역에 외부 위젯(예: ManualInspectPage)을 끼워넣는다."""
+        if not hasattr(self, "_inspect_splitter"):
+            return
+        old = self._manual_slot
+        self._inspect_splitter.replaceWidget(1, widget)
+        self._manual_slot = widget
+        if old is not None:
+            old.setParent(None)
+            old.deleteLater()
+        self._inspect_splitter.setStretchFactor(0, 0)
+        self._inspect_splitter.setStretchFactor(1, 1)
+        self._inspect_splitter.setSizes([260, 1400])
+
     def _build_tool_config_pane(self) -> QWidget:
+        container = QWidget()
+        container_layout = QVBoxLayout(container)
+        container_layout.setContentsMargins(0, 0, 0, 0)
+        container_layout.setSpacing(0)
+
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
 
         w = QWidget()
         outer = QVBoxLayout(w)
-        outer.setContentsMargins(12, 12, 12, 12)
+        outer.setContentsMargins(10, 10, 10, 10)
         outer.setSpacing(8)
 
         # ── 카메라 지정 콤보 ──────────────────────────
         insp_cam_row = QHBoxLayout()
+        insp_cam_row.setSpacing(6)
         insp_cam_row.addWidget(QLabel("카메라:"))
         self._insp_cam_combo = QComboBox()
         self._insp_cam_combo.setMinimumWidth(200)
@@ -966,26 +836,27 @@ class SetupPage(QWidget):
 
         # ── 툴 목록 ──────────────────────────────────
         tool_hdr = QHBoxLayout()
+        tool_hdr.setSpacing(4)
         tool_lbl = QLabel("검사 툴")
         tool_lbl.setStyleSheet("font-size:12px; font-weight:600; color:#aaa9fc;")
         tool_hdr.addWidget(tool_lbl, stretch=1)
-        btn_tool_add = QPushButton("+ 툴 추가")
-        btn_tool_add.setFixedWidth(70)
+        btn_tool_add = QPushButton("+ 추가")
+        btn_tool_add.setFixedSize(60, 26)
         btn_tool_add.clicked.connect(self._tool_add)
-        btn_tool_del = QPushButton("툴 삭제")
-        btn_tool_del.setFixedWidth(60)
+        btn_tool_del = QPushButton("− 삭제")
+        btn_tool_del.setFixedSize(60, 26)
         btn_tool_del.clicked.connect(self._tool_del)
         tool_hdr.addWidget(btn_tool_add)
         tool_hdr.addWidget(btn_tool_del)
         outer.addLayout(tool_hdr)
 
         self._tool_list = QListWidget()
-        self._tool_list.setFixedHeight(100)
+        self._tool_list.setMinimumHeight(90)
         self._tool_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self._tool_list.currentRowChanged.connect(self._on_tool_row_changed)
-        outer.addWidget(self._tool_list)
+        outer.addWidget(self._tool_list, stretch=1)
 
-        # ── 툴 헤더 폼 (고정: ID·이름·검사방식) ─────────
+        # ── 툴 헤더 폼 (ID·이름·검사방식·사양키) ─────────
         hdr_frame = QFrame()
         hdr_frame.setFrameShape(QFrame.StyledPanel)
         hdr_form = QFormLayout(hdr_frame)
@@ -997,41 +868,43 @@ class SetupPage(QWidget):
 
         self._tool_engine = QComboBox()
         # ※ 순서가 _engine_params_stack 인덱스와 일치해야 함
-        self._tool_engine.addItem("딥러닝  (YOLO)",              "yolo")       # 0
+        self._tool_engine.addItem("딥러닝  (분류)",               "yolo")       # 0
         self._tool_engine.addItem("바코드 인식",                "barcode")    # 1
-        self._tool_engine.addItem("캘리퍼  (치수 측정)",       "caliper")    # 2
-        self._tool_engine.addItem("패턴 매칭",                 "pattern")    # 3
-        self._tool_engine.addItem("블롭 검출",                 "blob")       # 4
-        self._tool_engine.addItem("코그넥스 딥러닝  (vidi2)",  "cognex_dl")  # 5
-        self._tool_engine.addItem("OCR 문자 인식",             "ocr")        # 6
-        self._tool_engine.addItem("미사용  (검사 없음)",       "none")       # 7
+        self._tool_engine.addItem("패턴 매칭",                 "pattern")    # 2
+        self._tool_engine.addItem("블롭 검출",                 "blob")       # 3
+        self._tool_engine.addItem("코그넥스 딥러닝  (vidi2)",  "cognex_dl")  # 4
+        self._tool_engine.addItem("OCR 문자 인식",             "ocr")        # 5
+        self._tool_engine.addItem("미사용  (검사 없음)",       "none")       # 6
 
-        # Cognex 전용 엔진(caliper/pattern/blob/cognex_dl)은 Windows 이외 플랫폼에서 비활성화
+        # Cognex 전용 엔진(pattern/blob/cognex_dl)은 Windows 이외 플랫폼에서 비활성화
         import sys as _sys
         if _sys.platform != "win32":
             _tip = "Windows 전용 (Cognex DLL 필요)"
             _model = self._tool_engine.model()
-            for _ci in (2, 3, 4, 5):   # caliper, pattern, blob, cognex_dl
+            for _ci in (2, 3, 4):   # pattern, blob, cognex_dl
                 _item = _model.item(_ci)
                 _item.setEnabled(False)
                 _item.setToolTip(_tip)
             del _sys, _tip, _model, _ci, _item
 
+        self._tool_spec_key = QLineEdit()
+        self._tool_spec_key.setPlaceholderText("차종 사양 키  (예: alc_code)")
+
         hdr_form.addRow("툴 ID:",     self._tool_id_edit)
         hdr_form.addRow("이름:",      self._tool_name_edit)
         hdr_form.addRow("검사 방식:", self._tool_engine)
+        hdr_form.addRow("사양 키:",   self._tool_spec_key)
         outer.addWidget(hdr_frame)
 
         # ── 엔진별 파라미터 스택 ──────────────────────
         self._engine_params_stack = QStackedWidget()
-        self._engine_params_stack.addWidget(self._build_yolo_params())       # 0
+        self._engine_params_stack.addWidget(self._build_dl_params())       # 0
         self._engine_params_stack.addWidget(self._build_barcode_params())   # 1
-        self._engine_params_stack.addWidget(self._build_caliper_params())   # 2
-        self._engine_params_stack.addWidget(self._build_pattern_params())   # 3
-        self._engine_params_stack.addWidget(self._build_blob_params())      # 4
-        self._engine_params_stack.addWidget(self._build_cognex_dl_params()) # 5
-        self._engine_params_stack.addWidget(self._build_ocr_params())       # 6
-        self._engine_params_stack.addWidget(self._build_none_params())      # 7
+        self._engine_params_stack.addWidget(self._build_pattern_params())   # 2
+        self._engine_params_stack.addWidget(self._build_blob_params())      # 3
+        self._engine_params_stack.addWidget(self._build_cognex_dl_params()) # 4
+        self._engine_params_stack.addWidget(self._build_ocr_params())       # 5
+        self._engine_params_stack.addWidget(self._build_none_params())      # 6
         self._tool_engine.currentIndexChanged.connect(
             self._engine_params_stack.setCurrentIndex
         )
@@ -1040,63 +913,60 @@ class SetupPage(QWidget):
         )
         outer.addWidget(self._engine_params_stack)
 
-        # ── 공통 하단: 사양 키 + 버튼 ────────────────
-        bot_frame = QFrame()
-        bot_frame.setFrameShape(QFrame.StyledPanel)
-        bot_form = QFormLayout(bot_frame)
-        bot_form.setContentsMargins(10, 8, 10, 8)
-        bot_form.setSpacing(6)
-        self._tool_spec_key = QLineEdit()
-        self._tool_spec_key.setPlaceholderText("차종 사양 키  (예: alc_code)")
-        bot_form.addRow("사양 키:", self._tool_spec_key)
-        outer.addWidget(bot_frame)
+        scroll.setWidget(w)
+        container_layout.addWidget(scroll, 1)
 
+        # ── 하단 버튼 행 (스크롤 영역 밖 — 항상 표시) ───────────
         btn_row = QHBoxLayout()
+        btn_row.setContentsMargins(10, 6, 10, 8)
+        btn_row.setSpacing(6)
         btn_tool_apply = QPushButton("툴 적용")
+        btn_tool_apply.setFixedHeight(30)
+        btn_tool_apply.setMinimumWidth(90)
         btn_tool_apply.clicked.connect(self._tool_apply)
-        btn_save = QPushButton("저장")
+        btn_save = QPushButton("💾  레시피 저장")
+        btn_save.setFixedHeight(30)
+        btn_save.setMinimumWidth(130)
         btn_save.setStyleSheet(
-            "background:#2a3a7a; color:#aaa9fc; font-weight:500; padding:6px 20px;"
+            "background:#2a3a7a; color:#aaa9fc; font-weight:600; padding:4px 14px;"
         )
         btn_save.clicked.connect(self._save_recipe)
         btn_row.addStretch()
         btn_row.addWidget(btn_tool_apply)
         btn_row.addWidget(btn_save)
-        outer.addLayout(btn_row)
-        outer.addStretch()
+        container_layout.addLayout(btn_row)
 
-        scroll.setWidget(w)
-        return scroll
+        return container
 
     # ── 엔진별 파라미터 위젯 ─────────────────────────
-    def _build_yolo_params(self) -> QWidget:
-        """딥러닝 (YOLO) — 모델·신뢰도·IOU·디바이스·OK클래스"""
+    def _build_dl_params(self) -> QWidget:
+        """딥러닝 — 모델·신뢰도·IOU·디바이스·OK클래스"""
         w = QFrame(); w.setFrameShape(QFrame.StyledPanel)
         f = QFormLayout(w); f.setContentsMargins(10, 8, 10, 8); f.setSpacing(6)
 
-        self._yolo_model_edit = QLineEdit()
-        self._yolo_model_edit.setPlaceholderText("모델 파일 경로 (.onnx / .pt)")
+        self._dl_model_edit = QLineEdit()
+        self._dl_model_edit.setPlaceholderText("모델 파일 경로 (.onnx)")
         btn = QPushButton("찾기"); btn.setFixedWidth(46)
-        btn.clicked.connect(lambda: self._browse_model_to(self._yolo_model_edit))
+        btn.clicked.connect(lambda: self._browse_model_to(self._dl_model_edit))
         mw = QWidget(); ml = QHBoxLayout(mw); ml.setContentsMargins(0,0,0,0)
-        ml.addWidget(self._yolo_model_edit); ml.addWidget(btn)
+        ml.addWidget(self._dl_model_edit); ml.addWidget(btn)
 
-        self._yolo_conf = QDoubleSpinBox()
-        self._yolo_conf.setRange(0.01, 1.0); self._yolo_conf.setSingleStep(0.05)
-        self._yolo_conf.setValue(0.6)
-        self._yolo_iou = QDoubleSpinBox()
-        self._yolo_iou.setRange(0.01, 1.0); self._yolo_iou.setSingleStep(0.05)
-        self._yolo_iou.setValue(0.45)
-        self._yolo_device = QComboBox()
-        self._yolo_device.addItems(["auto", "cpu", "mps", "cuda"])
-        self._yolo_ok_cls = QLineEdit()
-        self._yolo_ok_cls.setPlaceholderText("OK 클래스 (쉼표 구분, 비우면 모두 OK)")
+        self._dl_conf = QDoubleSpinBox()
+        self._dl_conf.setRange(0.01, 1.0); self._dl_conf.setSingleStep(0.05)
+        self._dl_conf.setValue(0.6)
+        self._dl_iou = QDoubleSpinBox()
+        self._dl_iou.setRange(0.01, 1.0); self._dl_iou.setSingleStep(0.05)
+        self._dl_iou.setValue(0.45)
+        self._dl_device = QComboBox()
+        self._dl_device.addItems(["auto", "cpu", "mps", "cuda"])
+        self._dl_ok_cls = QLineEdit()
+        self._dl_ok_cls.setPlaceholderText("OK 클래스 (쉼표 구분, 비우면 모두 OK)")
 
         f.addRow("모델 파일:", mw)
-        f.addRow("신뢰도:",   self._yolo_conf)
-        f.addRow("IOU:",      self._yolo_iou)
-        f.addRow("디바이스:", self._yolo_device)
-        f.addRow("OK 클래스:", self._yolo_ok_cls)
+        f.addRow("신뢰도:",   self._dl_conf)
+        f.addRow("IOU:",      self._dl_iou)
+        f.addRow("디바이스:", self._dl_device)
+        f.addRow("OK 클래스:", self._dl_ok_cls)
         return w
 
     def _build_barcode_params(self) -> QWidget:
@@ -1112,44 +982,6 @@ class SetupPage(QWidget):
 
         f.addRow("허용 패턴:", self._bc_patterns)
         f.addRow("", hint)
-        return w
-
-    def _build_caliper_params(self) -> QWidget:
-        """캘리퍼 — 엣지 임계값·기준치수·공차 (ROI 선은 수동검사 뷰에서 드래그)"""
-        w = QFrame(); w.setFrameShape(QFrame.StyledPanel)
-        f = QFormLayout(w); f.setContentsMargins(10, 8, 10, 8); f.setSpacing(6)
-
-        self._cal_roi_lbl = QLabel("—")
-        self._cal_roi_lbl.setStyleSheet("font-size:11px; color:#aaa9fc;")
-
-        self._cal_thr1 = QSpinBox()
-        self._cal_thr1.setRange(1, 500); self._cal_thr1.setValue(50)
-        self._cal_thr2 = QSpinBox()
-        self._cal_thr2.setRange(1, 500); self._cal_thr2.setValue(150)
-        self._cal_nominal = QDoubleSpinBox()
-        self._cal_nominal.setRange(0, 9999); self._cal_nominal.setDecimals(3)
-        self._cal_nominal.setSuffix(" mm")
-        self._cal_upper = QDoubleSpinBox()
-        self._cal_upper.setRange(0, 100); self._cal_upper.setDecimals(3)
-        self._cal_upper.setSuffix(" mm"); self._cal_upper.setValue(0.5)
-        self._cal_lower = QDoubleSpinBox()
-        self._cal_lower.setRange(0, 100); self._cal_lower.setDecimals(3)
-        self._cal_lower.setSuffix(" mm"); self._cal_lower.setValue(0.5)
-        self._cal_subpixel = QCheckBox("서브픽셀 보간")
-        self._cal_subpixel.setChecked(True)
-
-        hint = QLabel("📌 수동검사 뷰에서 선을 드래그해 측정 선분을 설정하세요.")
-        hint.setStyleSheet("font-size:11px; color:#666;")
-        hint.setWordWrap(True)
-
-        f.addRow("현재 ROI:", self._cal_roi_lbl)
-        f.addRow("", hint)
-        f.addRow("Canny 하한:", self._cal_thr1)
-        f.addRow("Canny 상한:", self._cal_thr2)
-        f.addRow("기준 치수:", self._cal_nominal)
-        f.addRow("상한 공차:", self._cal_upper)
-        f.addRow("하한 공차:", self._cal_lower)
-        f.addRow("", self._cal_subpixel)
         return w
 
     def _build_pattern_params(self) -> QWidget:
@@ -1353,7 +1185,7 @@ class SetupPage(QWidget):
 
     def _browse_model_to(self, target: QLineEdit,
                          filt: str = "모델 파일 (*.onnx *.pt);;ONNX (*.onnx);;PyTorch (*.pt)"):
-        path, _ = QFileDialog.getOpenFileName(self, "파일 선택", "", filt)
+        path, _ = open_file(self, "파일 선택", "setup_model_file", filt)
         if path:
             target.setText(path)
 
@@ -1367,260 +1199,61 @@ class SetupPage(QWidget):
             roi = getattr(cam_tools[row], "roi", [])
             existing = list(roi) if len(roi) == 4 else None
         engine = self._tool_engine.currentData()
-        if engine == "caliper":
-            self._mi_view.set_mode("line", existing)
-        elif engine in ("pattern", "blob", "cognex_dl", "ocr"):
+        if engine in ("pattern", "blob", "cognex_dl", "ocr"):
             self._mi_view.set_mode("rect", existing)
         else:
             self._mi_view.set_mode("none")
 
     # ── 수동 검사 패널 ────────────────────────────
+    # ── 수동 검사 패널 (이동됨) ────────────────────
     def _build_manual_panel(self) -> QWidget:
-        self._mi_img_paths: list = []   # Path objects
+        """수동검사 기능은 별도 탭으로 이동. 하위 코드 참조 호환용 스텁만 생성."""
+        self._mi_img_paths: list = []
+        # 하위 코드가 참조하는 위젯들 — 비표시 상태로 생성
+        self._mi_view = _InteractiveView()
+        self._mi_view.hide()
+        self._mi_view.shape_done.connect(self._on_shape_drawn)
+        self._mi_counter    = QLabel("0 / 0"); self._mi_counter.hide()
+        self._mi_img_list   = QListWidget(); self._mi_img_list.hide()
+        self._mi_auto_check = QCheckBox(); self._mi_auto_check.hide()
+        self._mi_run        = QPushButton(); self._mi_run.hide()
 
         w = QWidget()
-        root = QVBoxLayout(w)
-        root.setContentsMargins(8, 8, 8, 8)
-        root.setSpacing(4)
-
-        # ── 헤더 ──────────────────────────────────
-        hdr = QLabel("수동 검사")
-        hdr.setStyleSheet("font-size:13px; font-weight:600; color:#c9d1d9;")
-        root.addWidget(hdr)
-
-        # ── 본문 스플리터: 좌=컨트롤 / 우=뷰+결과 ──
-        body = QSplitter(Qt.Horizontal)
-
-        # ─────────────────────────────────────────
-        # 왼쪽: 컨트롤 상단 + 가로 파일 목록 하단
-        # ─────────────────────────────────────────
-        left = QWidget()
-        left.setMinimumWidth(170)
-        left.setMaximumWidth(270)
-        ll = QVBoxLayout(left)
-        ll.setContentsMargins(0, 0, 6, 0)
-        ll.setSpacing(6)
-
-        # 파일/폴더 불러오기
-        load_row = QHBoxLayout()
-        btn_file = QPushButton("파일")
-        btn_file.setFixedHeight(28)
-        btn_file.clicked.connect(self._manual_browse_image)
-        btn_folder = QPushButton("폴더")
-        btn_folder.setFixedHeight(28)
-        btn_folder.clicked.connect(self._manual_browse_folder)
-        btn_del_mi = QPushButton("삭제")
-        btn_del_mi.setFixedHeight(28)
-        btn_del_mi.setStyleSheet("color:#f85149;")
-        btn_del_mi.clicked.connect(self._manual_del_selected)
-        load_row.addWidget(btn_file)
-        load_row.addWidget(btn_folder)
-        load_row.addWidget(btn_del_mi)
-        ll.addLayout(load_row)
-
-        # 이전/다음 + 카운터
-        nav_row = QHBoxLayout()
-        btn_prev = QPushButton("◀")
-        btn_prev.setFixedWidth(34)
-        btn_prev.clicked.connect(self._manual_prev)
-        self._mi_counter = QLabel("0 / 0")
-        self._mi_counter.setAlignment(Qt.AlignCenter)
-        self._mi_counter.setStyleSheet("font-size:12px; color:#888;")
-        btn_next = QPushButton("▶")
-        btn_next.setFixedWidth(34)
-        btn_next.clicked.connect(self._manual_next)
-        nav_row.addWidget(btn_prev)
-        nav_row.addWidget(self._mi_counter, stretch=1)
-        nav_row.addWidget(btn_next)
-        ll.addLayout(nav_row)
-
-        # 자동 검사 체크박스
-        self._mi_auto_check = QCheckBox("이동 시 자동 검사")
-        self._mi_auto_check.setStyleSheet("font-size:12px; color:#aaa9fc;")
-        ll.addWidget(self._mi_auto_check)
-
-        # 검사 실행 버튼
-        self._mi_run = QPushButton("▶  검사 실행")
-        self._mi_run.setStyleSheet(
-            "background:#2a5298; color:white; font-weight:bold; padding:6px;"
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(30, 30, 30, 30)
+        msg = QLabel(
+            "수동 검사 화면은 상단 '수동 검사' 탭으로 이동되었습니다.\n"
+            "툴 ROI/선분/템플릿 드래그는 수동 검사 탭에서 수행하세요."
         )
-        self._mi_run.clicked.connect(self._manual_run)
-        ll.addWidget(self._mi_run)
-
-        ll.addStretch()
-
-        # ── 가로 파일 목록 (하단) ──────────────────
-        _list_hdr = QLabel("파일 목록")
-        _list_hdr.setStyleSheet("font-size:11px; color:#666; margin-top:4px;")
-        ll.addWidget(_list_hdr)
-
-        self._mi_img_list = QListWidget()
-        self._mi_img_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        # 가로 흐름 (파일명 배지처럼 나열)
-        self._mi_img_list.setFlow(QListView.Flow.LeftToRight)
-        self._mi_img_list.setWrapping(True)          # 넘치면 다음 줄로
-        self._mi_img_list.setResizeMode(QListView.ResizeMode.Adjust)
-        self._mi_img_list.setSpacing(2)
-        self._mi_img_list.setUniformItemSizes(True)
-        self._mi_img_list.setMinimumHeight(80)
-        self._mi_img_list.setMaximumHeight(160)
-        self._mi_img_list.setStyleSheet(
-            "QListWidget{font-size:11px; background:#0d1117; border:1px solid #2a2a3a;}"
-            "QListWidget::item{padding:3px 8px; border-radius:3px;}"
-            "QListWidget::item:selected{background:#2a3a6a; color:#aaa9fc;}"
-            "QListWidget::item:hover{background:#1e2a3a;}"
-        )
-        self._mi_img_list.currentRowChanged.connect(self._manual_on_list_changed)
-        ll.addWidget(self._mi_img_list)
-
-        body.addWidget(left)
-
-        # ─────────────────────────────────────────
-        # 오른쪽: 뷰 (크게) + 하단 결과 패널
-        # ─────────────────────────────────────────
-        right = QWidget()
-        rl = QVBoxLayout(right)
-        rl.setContentsMargins(4, 0, 0, 0)
-        rl.setSpacing(4)
-
-        # 인터랙티브 뷰 — 툴바 람다가 참조하므로 먼저 생성
-        self._mi_view = _InteractiveView()
-        self._mi_view.setMinimumHeight(300)
-        self._mi_view.shape_done.connect(self._on_shape_drawn)
-
-        # 뷰 툴바
-        _tb = QHBoxLayout()
-        _tb.setSpacing(4)
-        _btn_fit = QPushButton("⊡ 맞춤")
-        _btn_fit.setFixedHeight(24)
-        _btn_fit.setToolTip("이미지를 화면에 맞게 조정 (더블클릭과 동일)")
-        _btn_fit.setStyleSheet("font-size:11px; padding:2px 6px;")
-        _btn_fit.clicked.connect(self._mi_view.fit)
-        _btn_zoom_in = QPushButton("+")
-        _btn_zoom_in.setFixedSize(24, 24)
-        _btn_zoom_in.setStyleSheet("font-size:13px; font-weight:bold;")
-        _btn_zoom_in.clicked.connect(
-            lambda: self._mi_view._apply_zoom(1.3, QPoint(self._mi_view.width() // 2,
-                                                           self._mi_view.height() // 2))
-        )
-        _btn_zoom_out = QPushButton("−")
-        _btn_zoom_out.setFixedSize(24, 24)
-        _btn_zoom_out.setStyleSheet("font-size:13px; font-weight:bold;")
-        _btn_zoom_out.clicked.connect(
-            lambda: self._mi_view._apply_zoom(1 / 1.3, QPoint(self._mi_view.width() // 2,
-                                                                self._mi_view.height() // 2))
-        )
-        _tb.addWidget(_btn_fit)
-        _tb.addWidget(_btn_zoom_out)
-        _tb.addWidget(_btn_zoom_in)
-        _tb.addStretch()
-        _hint = QLabel("더블클릭: 리셋  |  우클릭 드래그: 패닝")
-        _hint.setStyleSheet("font-size:10px; color:#555;")
-        _tb.addWidget(_hint)
-        rl.addLayout(_tb)
-        rl.addWidget(self._mi_view, stretch=1)
-
-        # ── 하단 결과 패널: 판정 | 구분 | 검출 테이블 ──
-        bottom = QFrame()
-        bottom.setFrameShape(QFrame.StyledPanel)
-        bottom.setStyleSheet(
-            "QFrame{background:#0d1117; border:1px solid #2a2a3a; border-radius:4px;}"
-        )
-        bottom.setFixedHeight(116)
-        bl = QHBoxLayout(bottom)
-        bl.setContentsMargins(12, 6, 12, 6)
-        bl.setSpacing(14)
-
-        # 판정 섹션
-        verdict_col = QVBoxLayout()
-        verdict_col.setSpacing(2)
-        _v_hdr = QLabel("판  정")
-        _v_hdr.setStyleSheet(
-            "font-size:10px; color:#555; font-weight:600; letter-spacing:2px;"
-        )
-        _v_hdr.setAlignment(Qt.AlignCenter)
-        verdict_col.addWidget(_v_hdr)
-        self._mi_verdict = QLabel("—")
-        self._mi_verdict.setAlignment(Qt.AlignCenter)
-        self._mi_verdict.setFixedWidth(110)
-        self._mi_verdict.setStyleSheet(
-            "font-size:24px; font-weight:800; padding:6px; border-radius:4px; color:#555;"
-        )
-        verdict_col.addWidget(self._mi_verdict, stretch=1)
-        bl.addLayout(verdict_col)
-
-        _sep = QFrame()
-        _sep.setFrameShape(QFrame.VLine)
-        _sep.setStyleSheet("QFrame{color:#2a2a3a; background:#2a2a3a;}")
-        bl.addWidget(_sep)
-
-        # 검출 결과 테이블 섹션
-        result_col = QVBoxLayout()
-        result_col.setSpacing(2)
-        _r_hdr = QLabel("검출 결과")
-        _r_hdr.setStyleSheet(
-            "font-size:10px; color:#555; font-weight:600; letter-spacing:1px;"
-        )
-        result_col.addWidget(_r_hdr)
-        self._mi_det_table = QTableWidget()
-        self._mi_det_table.setColumnCount(3)
-        self._mi_det_table.setHorizontalHeaderLabels(["클래스", "신뢰도", "위치(px)"])
-        self._mi_det_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self._mi_det_table.horizontalHeader().setSectionResizeMode(
-            1, QHeaderView.ResizeToContents
-        )
-        self._mi_det_table.horizontalHeader().setSectionResizeMode(
-            2, QHeaderView.ResizeToContents
-        )
-        self._mi_det_table.verticalHeader().setVisible(False)
-        self._mi_det_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self._mi_det_table.setSelectionMode(QAbstractItemView.NoSelection)
-        self._mi_det_table.setStyleSheet(
-            "QTableWidget{font-size:12px; background:#0d1117; border:none;"
-            " gridline-color:#1e2630;}"
-            "QHeaderView::section{background:#161b22; color:#888; font-size:11px;"
-            " padding:2px; border:none; border-right:1px solid #1e2630;}"
-        )
-        result_col.addWidget(self._mi_det_table)
-        bl.addLayout(result_col, stretch=1)
-
-        rl.addWidget(bottom)
-
-        body.addWidget(right)
-        body.setSizes([220, 600])
-        root.addWidget(body, stretch=1)
-
+        msg.setAlignment(Qt.AlignCenter)
+        msg.setStyleSheet("color:#9da5b4; font-size:13px; padding:20px;")
+        lay.addStretch(1); lay.addWidget(msg); lay.addStretch(1)
         return w
 
 
+
     def _browse_tool_model(self):
-        """YOLO 툴 폼의 모델 파일 찾기 (레거시 호환)"""
-        self._browse_model_to(self._yolo_model_edit)
+        """딥러닝 툴 폼의 모델 파일 찾기"""
+        self._browse_model_to(self._dl_model_edit)
 
     def _browse_qwen_model_dir(self):
         """Qwen3-VL 로컬 모델 폴더 선택"""
-        cur = self._ocr_model_id_edit.text().strip() or self._last_browse_dir
-        folder = QFileDialog.getExistingDirectory(self, "Qwen 모델 폴더 선택", cur)
+        folder = open_dir(self, "Qwen 모델 폴더 선택", "setup_qwen_model_dir")
         if folder:
             self._ocr_model_id_edit.setText(folder)
-            self._last_browse_dir = folder
 
     def _manual_browse_image(self):
-        paths, _ = QFileDialog.getOpenFileNames(
-            self, "이미지 선택", self._last_browse_dir,
+        paths, _ = open_files(
+            self, "이미지 선택", "setup_manual_image",
             "이미지 (*.jpg *.jpeg *.png *.bmp *.tiff *.tif)"
         )
         if paths:
-            self._last_browse_dir = str(Path(paths[0]).parent)
             self._manual_load_paths(paths)
 
     def _manual_browse_folder(self):
-        folder = QFileDialog.getExistingDirectory(
-            self, "폴더 선택", self._last_browse_dir
-        )
+        folder = open_dir(self, "폴더 선택", "setup_manual_folder")
         if not folder:
             return
-        self._last_browse_dir = folder
         exts = {".jpg", ".jpeg", ".png", ".bmp", ".tiff", ".tif"}
         paths = sorted(
             str(p) for p in Path(folder).iterdir()
@@ -1704,7 +1337,7 @@ class SetupPage(QWidget):
 
         engine = getattr(tool, "engine", "yolo")
 
-        # YOLO만 model_path 필수
+        # 딥러닝만 model_path 필수
         if engine == "yolo":
             model_path = getattr(tool, "model_path", "")
             if not model_path:
@@ -1719,10 +1352,6 @@ class SetupPage(QWidget):
             "font-size:16px; font-weight:700; padding:4px; border-radius:4px; color:#888;"
         )
         self._mi_infer_row = row
-
-        cam_px_mm = 1.0
-        if 0 <= cam_idx < len(self.recipe.cameras):
-            cam_px_mm = self.recipe.cameras[cam_idx].px_per_mm or 1.0
 
         if engine == "yolo":
             worker = _InferWorker(
@@ -1760,7 +1389,7 @@ class SetupPage(QWidget):
                 self._cached_engine_key = ""
 
             worker = _AdapterWorker(
-                tool=tool, img_path=img_path, px_per_mm=cam_px_mm,
+                tool=tool, img_path=img_path,
                 loaded_engine=_cached,
             )
             thread = QThread(self)
@@ -1899,14 +1528,12 @@ class SetupPage(QWidget):
             self._cam_trigger.setCurrentIndex(tidx)
         # flags come from recipe.cameras (VT-specific)
         self._cam_enabled.setChecked(c.enabled if c else True)
-        self._cam_use_measurement.setChecked(c.use_measurement if c else False)
         self._cam_use_ocr.setChecked(c.use_ocr if c else False)
+        _bp = (c.bypass_result if c else "").upper()
+        self._cam_bypass.setCurrentIndex(
+            {"OK": 1, "NG": 2}.get(_bp, 0)
+        )
         self._cam_ocr_target.setChecked(self.recipe.ocr.camera_index == idx)
-        # 캘리브레이션 필드 (하드웨어)
-        self._cam_focal.setValue(hw.focal_length_mm)
-        self._cam_sensor_w.setValue(hw.sensor_width_mm)
-        self._cam_wd.setValue(hw.working_distance_mm)
-        self._cam_px_per_mm.setValue(hw.px_per_mm)
         # 더미 이미지 경로
         self._cam_dummy_path.setText(hw.dummy_image_path)
 
@@ -1933,10 +1560,6 @@ class SetupPage(QWidget):
             offset_x=self._cam_offset_x.value(),
             offset_y=self._cam_offset_y.value(),
             trigger_mode=self._cam_trigger.currentText(),
-            focal_length_mm=self._cam_focal.value(),
-            sensor_width_mm=self._cam_sensor_w.value(),
-            working_distance_mm=self._cam_wd.value(),
-            px_per_mm=self._cam_px_per_mm.value(),
             dummy_image_path=self._cam_dummy_path.text().strip(),
         )
         cam_repo.update(updated_hw)
@@ -1947,47 +1570,16 @@ class SetupPage(QWidget):
             c.serial          = updated_hw.serial
             c.enabled         = self._cam_enabled.isChecked()
             c.use_inference   = True   # 툴이 있으면 자동 활성
-            c.use_measurement = self._cam_use_measurement.isChecked()
             c.use_ocr         = self._cam_use_ocr.isChecked()
-            c.focal_length_mm    = updated_hw.focal_length_mm
-            c.sensor_width_mm    = updated_hw.sensor_width_mm
-            c.working_distance_mm = updated_hw.working_distance_mm
-            c.px_per_mm          = updated_hw.px_per_mm
+            c.bypass_result   = ["", "OK", "NG"][self._cam_bypass.currentIndex()]
         if self._cam_ocr_target.isChecked():
             self.recipe.ocr.camera_index = idx
-        # recipe.px_per_mm 리스트 동기화
-        while len(self.recipe.px_per_mm) <= idx:
-            self.recipe.px_per_mm.append(1.0)
-        self.recipe.px_per_mm[idx] = updated_hw.px_per_mm
         self._refresh_cam_list()
         self._cam_combo.setCurrentIndex(idx)
 
-    def _calib_auto_calc(self):
-        """렌즈 스펙으로 px/mm 자동 계산: px_per_mm = width_px × focal_mm / (sensor_w_mm × wd_mm)"""
-        focal  = self._cam_focal.value()
-        sensor = self._cam_sensor_w.value()
-        wd     = self._cam_wd.value()
-        width  = self._cam_width.value()
-        if focal <= 0 or sensor <= 0 or wd <= 0 or width <= 0:
-            QMessageBox.warning(
-                self, "계산 오류",
-                "초점거리·센서 폭·작업거리·해상도(폭)를 모두 입력하세요."
-            )
-            return
-        px_per_mm = width * focal / (sensor * wd)
-        self._cam_px_per_mm.setValue(px_per_mm)
-
-    def _calib_manual(self):
-        """참조물 이미지로 px/mm 수동 캘리브레이션"""
-        from app.ui.dialogs.calibration_dialog import CalibrationDialog
-        dlg = CalibrationDialog(self)
-        if dlg.exec():
-            self._cam_px_per_mm.setValue(dlg.result_px_per_mm)
-
     def _browse_dummy_image(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "더미 이미지 선택",
-            self._cam_dummy_path.text() or "",
+        path, _ = open_file(
+            self, "더미 이미지 선택", "setup_dummy_image",
             "이미지 파일 (*.png *.jpg *.jpeg *.bmp *.tiff *.tif);;모든 파일 (*)",
         )
         if path:
@@ -2056,30 +1648,20 @@ class SetupPage(QWidget):
         roi_txt = f"[{roi[0]}, {roi[1]}, {roi[2]}, {roi[3]}]" if len(roi) == 4 else "미설정"
         existing = list(roi) if len(roi) == 4 else None
 
-        # ok_classes → key=value dict (caliper/blob용)
+        # ok_classes → key=value dict (blob용)
         kv = self._parse_kv(t.ok_classes)
 
         if t.engine == "yolo":
-            self._yolo_model_edit.setText(getattr(t, "model_path", ""))
-            self._yolo_conf.setValue(t.confidence_threshold)
-            self._yolo_iou.setValue(t.iou_threshold)
-            self._yolo_device.setCurrentText(t.device)
-            self._yolo_ok_cls.setText(", ".join(t.ok_classes))
+            self._dl_model_edit.setText(getattr(t, "model_path", ""))
+            self._dl_conf.setValue(t.confidence_threshold)
+            self._dl_iou.setValue(t.iou_threshold)
+            self._dl_device.setCurrentText(t.device)
+            self._dl_ok_cls.setText(", ".join(t.ok_classes))
             self._mi_view.set_mode("none")
 
         elif t.engine == "barcode":
             self._bc_patterns.setText(", ".join(t.ok_classes))
             self._mi_view.set_mode("none")
-
-        elif t.engine == "caliper":
-            self._cal_roi_lbl.setText(roi_txt)
-            self._cal_thr1.setValue(int(kv.get("threshold1", 50)))
-            self._cal_thr2.setValue(int(kv.get("threshold2", 150)))
-            self._cal_nominal.setValue(float(kv.get("nominal", 0.0)))
-            self._cal_upper.setValue(float(kv.get("upper", 0.5)))
-            self._cal_lower.setValue(float(kv.get("lower", 0.5)))
-            self._cal_subpixel.setChecked(kv.get("subpixel", "1") != "0")
-            self._mi_view.set_mode("line", existing)
 
         elif t.engine == "pattern":
             self._pat_template_edit.setText(getattr(t, "model_path", ""))
@@ -2131,13 +1713,71 @@ class SetupPage(QWidget):
 
     def _tool_add(self):
         from app.core.recipe import InspectionTool
+        from app.core.tool_library import ToolLibraryRepository
         cam_idx = self._insp_cam_combo.currentIndex()
         n = len(self.recipe.tools) + 1
-        self.recipe.tools.append(
-            InspectionTool(id=f"T{n}", name=f"툴{n}", camera_index=cam_idx)
-        )
+
+        lib_tools = ToolLibraryRepository.instance().all()
+        if lib_tools:
+            new_tool = self._pick_tool_from_library(lib_tools, n, cam_idx)
+            if new_tool is None:
+                return
+        else:
+            new_tool = InspectionTool(id=f"T{n}", name=f"툴{n}", camera_index=cam_idx)
+
+        self.recipe.tools.append(new_tool)
         self._refresh_tool_list(cam_idx=cam_idx)
         self._tool_list.setCurrentRow(self._tool_list.count() - 1)
+
+    def _pick_tool_from_library(self, lib_tools, n: int, cam_idx: int):
+        """라이브러리 선택 다이얼로그. 반환: InspectionTool 또는 None(취소)."""
+        from app.core.recipe import InspectionTool
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QVBoxLayout as _VL
+        dlg = QDialog(self)
+        dlg.setWindowTitle("툴 추가")
+        dlg.setMinimumWidth(360)
+        vl = _VL(dlg)
+        vl.setSpacing(8)
+        vl.setContentsMargins(16, 12, 16, 12)
+
+        vl.addWidget(QLabel("라이브러리에서 불러오거나 새로 만드세요:"))
+
+        lst = QListWidget()
+        lst.addItem("── 새로 만들기 ──")
+        for t in lib_tools:
+            item = QListWidgetItem(f"{t.name}  [{t.engine}]")
+            item.setData(Qt.UserRole, t.id)
+            lst.addItem(item)
+        lst.setCurrentRow(0)
+        vl.addWidget(lst)
+
+        btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        btns.accepted.connect(dlg.accept)
+        btns.rejected.connect(dlg.reject)
+        vl.addWidget(btns)
+
+        if dlg.exec() != QDialog.Accepted:
+            return None
+
+        row = lst.currentRow()
+        if row <= 0:
+            return InspectionTool(id=f"T{n}", name=f"툴{n}", camera_index=cam_idx)
+
+        src = lib_tools[row - 1]
+        return InspectionTool(
+            id=f"T{n}",
+            name=src.name,
+            camera_index=cam_idx,
+            engine=src.engine,
+            model_path=src.model_path,
+            ok_classes=list(src.ok_classes),
+            spec_key=src.spec_key,
+            confidence_threshold=src.confidence_threshold,
+            iou_threshold=src.iou_threshold,
+            device=src.device,
+            roi=[],
+            crop_offset=[],
+        )
 
     def _tool_del(self):
         cam_idx = self._insp_cam_combo.currentIndex()
@@ -2168,26 +1808,16 @@ class SetupPage(QWidget):
 
         # 엔진별 파라미터 수집
         if t.engine == "yolo":
-            t.model_path           = self._yolo_model_edit.text().strip()
-            t.confidence_threshold = self._yolo_conf.value()
-            t.iou_threshold        = self._yolo_iou.value()
-            t.device               = self._yolo_device.currentText()
+            t.model_path           = self._dl_model_edit.text().strip()
+            t.confidence_threshold = self._dl_conf.value()
+            t.iou_threshold        = self._dl_iou.value()
+            t.device               = self._dl_device.currentText()
             t.ok_classes           = [c.strip() for c in
-                                       self._yolo_ok_cls.text().split(",") if c.strip()]
+                                       self._dl_ok_cls.text().split(",") if c.strip()]
 
         elif t.engine == "barcode":
             t.ok_classes = [c.strip() for c in
                             self._bc_patterns.text().split(",") if c.strip()]
-
-        elif t.engine == "caliper":
-            t.ok_classes = [
-                f"threshold1={self._cal_thr1.value()}",
-                f"threshold2={self._cal_thr2.value()}",
-                f"nominal={self._cal_nominal.value()}",
-                f"upper={self._cal_upper.value()}",
-                f"lower={self._cal_lower.value()}",
-                f"subpixel={'1' if self._cal_subpixel.isChecked() else '0'}",
-            ]
 
         elif t.engine == "pattern":
             t.model_path           = self._pat_template_edit.text().strip()
@@ -2259,7 +1889,7 @@ class SetupPage(QWidget):
         return result
 
     def _on_shape_drawn(self, mode: str, coords: list):
-        """수동 검사 뷰에서 캘리퍼/패턴/블롭 영역을 드래그로 설정했을 때 호출."""
+        """수동 검사 뷰에서 패턴/블롭 영역을 드래그로 설정했을 때 호출."""
         cam_idx = self._insp_cam_combo.currentIndex()
         cam_tools = [t for t in self.recipe.tools if t.camera_index == cam_idx]
         row = self._tool_list.currentRow()
@@ -2269,9 +1899,7 @@ class SetupPage(QWidget):
         t.roi = coords   # [x1,y1,x2,y2]
 
         roi_txt = f"[{coords[0]}, {coords[1]}, {coords[2]}, {coords[3]}]"
-        if t.engine == "caliper":
-            self._cal_roi_lbl.setText(roi_txt)
-        elif t.engine == "pattern":
+        if t.engine == "pattern":
             self._pat_roi_lbl.setText(roi_txt)
             self._save_pattern_template(t, coords)
         elif t.engine == "blob":
@@ -2331,21 +1959,204 @@ class SetupPage(QWidget):
         TriggerRepository.instance().save_all(trigger_dicts)
 
     def _build_judgement_panel(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
         w = QWidget()
-        layout = QFormLayout(w)
-        layout.setContentsMargins(16, 16, 16, 16)
+        outer = QVBoxLayout(w)
+        outer.setContentsMargins(16, 16, 16, 16)
+        outer.setSpacing(16)
+
+        # ── 헬퍼: 섹션 헤더 ──────────────────────────
+        def _section(title: str) -> QLabel:
+            lbl = QLabel(title)
+            lbl.setStyleSheet(
+                "font-size:13px; font-weight:600; color:#c9d1d9;"
+                "padding-bottom:2px; border-bottom:1px solid #333;"
+            )
+            return lbl
+
+        # ── 헬퍼: 레이블-위, 입력-아래 레이아웃 ──────
+        def _field(label: str, widget: QWidget, hint: str = "") -> QVBoxLayout:
+            row = QVBoxLayout()
+            row.setSpacing(3)
+            lbl = QLabel(label)
+            lbl.setStyleSheet("font-size:11px; color:#888;")
+            row.addWidget(lbl)
+            row.addWidget(widget)
+            if hint:
+                h = QLabel(hint)
+                h.setStyleSheet("font-size:11px; color:#555;")
+                h.setWordWrap(True)
+                row.addWidget(h)
+            return row
+
+        # ── 공통 입력 스타일 ─────────────────────────
+        _input_style = (
+            "QLineEdit, QPlainTextEdit {"
+            "  background:#1a1a2e; border:1px solid #444; border-radius:4px;"
+            "  padding:5px 8px; font-size:13px; color:#e0e0e0;"
+            "}"
+            "QLineEdit:focus, QPlainTextEdit:focus {"
+            "  border-color:#aaa9fc;"
+            "}"
+        )
+
+        # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        # 섹션 1: 차량 DB
+        # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        outer.addWidget(_section("차량 DB"))
+        db_frame = QFrame(); db_frame.setFrameShape(QFrame.StyledPanel)
+        db_v = QVBoxLayout(db_frame)
+        db_v.setContentsMargins(14, 12, 14, 12); db_v.setSpacing(10)
+
+        # 차량 DB 경로 + 찾기
         self._j_vehicle_db = QLineEdit()
         self._j_vehicle_db.setPlaceholderText("vehicle_db/vehicles.json")
-        self._j_compare_db = QCheckBox("차량 DB 비교")
+        self._j_vehicle_db.setStyleSheet(_input_style)
+        _btn_vdb = QPushButton("찾기"); _btn_vdb.setFixedWidth(50)
+        _btn_vdb.clicked.connect(self._browse_vehicle_db)
+        _vdb_row = QWidget()
+        _vr = QHBoxLayout(_vdb_row); _vr.setContentsMargins(0,0,0,0); _vr.setSpacing(4)
+        _vr.addWidget(self._j_vehicle_db, stretch=1); _vr.addWidget(_btn_vdb)
+        db_v.addLayout(_field("차량 DB 경로", _vdb_row))
+
+        self._j_compare_db = QCheckBox("차량 DB 비교 (OCR 결과를 DB와 대조)")
         self._j_compare_db.setChecked(True)
-        self._j_save_ng = QCheckBox("NG 이미지 저장")
-        self._j_save_ng.setChecked(True)
-        layout.addRow("차량 DB 경로:", self._j_vehicle_db)
-        layout.addRow("", self._j_compare_db)
-        layout.addRow("", self._j_save_ng)
-        return w
+        db_v.addWidget(self._j_compare_db)
+        outer.addWidget(db_frame)
+
+        # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        # 섹션 2: 결과 저장
+        # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        outer.addWidget(_section("검사 결과 저장"))
+        save_frame = QFrame(); save_frame.setFrameShape(QFrame.StyledPanel)
+        sv = QVBoxLayout(save_frame)
+        sv.setContentsMargins(14, 12, 14, 12); sv.setSpacing(12)
+
+        # 저장 경로
+        self._j_save_dir = QLineEdit()
+        self._j_save_dir.setPlaceholderText("비우면 기본 이미지 폴더 사용")
+        self._j_save_dir.setStyleSheet(_input_style)
+        _btn_save_dir = QPushButton("찾기"); _btn_save_dir.setFixedWidth(50)
+        _btn_save_dir.clicked.connect(self._browse_judgement_save_dir)
+        _dir_row = QWidget()
+        _dl = QHBoxLayout(_dir_row); _dl.setContentsMargins(0,0,0,0); _dl.setSpacing(4)
+        _dl.addWidget(self._j_save_dir, stretch=1); _dl.addWidget(_btn_save_dir)
+        sv.addLayout(_field("저장 경로", _dir_row))
+
+        # 저장 대상 체크박스
+        chk_row = QHBoxLayout(); chk_row.setSpacing(20)
+        self._j_save_ng = QCheckBox("NG 이미지 저장"); self._j_save_ng.setChecked(True)
+        self._j_save_ok = QCheckBox("OK 이미지 저장"); self._j_save_ok.setChecked(False)
+        chk_row.addWidget(self._j_save_ng)
+        chk_row.addWidget(self._j_save_ok)
+        chk_row.addStretch()
+        sv.addLayout(chk_row)
+        outer.addWidget(save_frame)
+
+        # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        # 섹션 3: 파일명 패턴
+        # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        outer.addWidget(_section("파일명 패턴"))
+        fn_frame = QFrame(); fn_frame.setFrameShape(QFrame.StyledPanel)
+        fn_v = QVBoxLayout(fn_frame)
+        fn_v.setContentsMargins(14, 12, 14, 12); fn_v.setSpacing(10)
+
+        self._j_filename_pattern = QLineEdit()
+        self._j_filename_pattern.setPlaceholderText("{vehicle_id}_{ts}_{options}_{result}")
+        self._j_filename_pattern.setText("{vehicle_id}_{ts}_{options}_{result}")
+        self._j_filename_pattern.setStyleSheet(_input_style)
+        self._j_filename_pattern.setMinimumHeight(34)
+        fn_v.addLayout(_field(
+            "패턴 문자열",
+            self._j_filename_pattern,
+            "사용 가능: {vehicle_id}  {ts}  {date}  {time}  {yyyy}  {mm}  {dd}  "
+            "{HH}  {MM}  {SS}  {result}  {recipe}  {seq}  {options}",
+        ))
+
+        # 미리보기
+        self._j_filename_preview = QLabel("—")
+        self._j_filename_preview.setStyleSheet(
+            "background:#111; border:1px solid #333; border-radius:4px;"
+            "padding:6px 10px; font-size:12px; color:#8ac4ff; font-family:monospace;"
+        )
+        self._j_filename_preview.setWordWrap(True)
+        self._j_filename_preview.setMinimumHeight(32)
+        fn_v.addLayout(_field("미리보기", self._j_filename_preview))
+        outer.addWidget(fn_frame)
+
+        # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        # 섹션 4: 옵션 키
+        # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+        outer.addWidget(_section("옵션 키  ({options} 치환)"))
+        opt_frame = QFrame(); opt_frame.setFrameShape(QFrame.StyledPanel)
+        opt_v = QVBoxLayout(opt_frame)
+        opt_v.setContentsMargins(14, 12, 14, 12); opt_v.setSpacing(10)
+
+        self._j_option_keys = QPlainTextEdit()
+        self._j_option_keys.setPlaceholderText(
+            "한 줄에 키 하나씩 입력\n예:\nalc_code\n219_option"
+        )
+        self._j_option_keys.setStyleSheet(_input_style)
+        self._j_option_keys.setMinimumHeight(110)
+        self._j_option_keys.setMaximumHeight(200)
+        opt_v.addLayout(_field(
+            "사양 키 목록  (한 줄 = 키 하나)",
+            self._j_option_keys,
+            "여기 지정한 사양 키 값이 {options} 자리에 언더바로 연결되어 들어갑니다.",
+        ))
+        outer.addWidget(opt_frame)
+
+        outer.addStretch()
+
+        # 패턴/옵션 변경 시 미리보기 갱신
+        self._j_filename_pattern.textChanged.connect(self._refresh_filename_preview)
+        self._j_option_keys.textChanged.connect(self._refresh_filename_preview)
+        self._refresh_filename_preview()
+
+        scroll.setWidget(w)
+        return scroll
+
+    def _browse_vehicle_db(self):
+        from PySide6.QtWidgets import QFileDialog
+        path, _ = QFileDialog.getOpenFileName(
+            self, "차량 DB 파일 선택", "", "JSON 파일 (*.json);;모든 파일 (*)"
+        )
+        if path:
+            self._j_vehicle_db.setText(path)
+
+    def _browse_judgement_save_dir(self):
+        folder = open_dir(self, "검사 결과 저장 폴더", "judgement_save_dir")
+        if folder:
+            self._j_save_dir.setText(folder)
+
+    def _refresh_filename_preview(self) -> None:
+        try:
+            from app.core.filename_template import render_filename
+            from datetime import datetime as _dt
+
+            class _Stub:
+                timestamp = _dt.now()
+                final_result = type("R", (), {"value": "OK"})()
+                recipe_name = "RECIPE"
+                sequence_no = 1
+                vehicle_data = {
+                    "id": "A1B2C3D4",
+                    "specs": {"alc_code": "KA01B", "219_option": "Y"},
+                }
+                all_ocr_items: list = []
+            pattern = self._j_filename_pattern.text().strip() or "{ts}_{result}"
+            keys = [k.strip() for k in self._j_option_keys.toPlainText().split("\n") if k.strip()]
+            preview = render_filename(pattern, _Stub(), keys, ext="jpg")
+            self._j_filename_preview.setText(preview)
+        except Exception as e:
+            self._j_filename_preview.setText(f"(미리보기 오류: {e})")
 
     def _build_socket_panel(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
         w = QWidget()
         outer = QVBoxLayout(w)
         outer.setContentsMargins(16, 16, 16, 16)
@@ -2370,6 +2181,41 @@ class SetupPage(QWidget):
         sock_lbl.setStyleSheet("font-size:13px; font-weight:600; color:#c9d1d9;")
         outer.addWidget(sock_lbl)
         outer.addWidget(sock_frame)
+
+        # ── MES / 서열 설정 ───────────────────────
+        mes_lbl = QLabel("MES — 서열 관리")
+        mes_lbl.setStyleSheet("font-size:13px; font-weight:600; color:#c9d1d9;")
+        outer.addWidget(mes_lbl)
+
+        mes_frame = QFrame()
+        mes_frame.setFrameShape(QFrame.StyledPanel)
+        mf = QFormLayout(mes_frame)
+        mf.setContentsMargins(12, 12, 12, 12)
+        mf.setSpacing(8)
+
+        self._mes_enabled = QCheckBox("MES 활성화")
+        self._mes_host = QLineEdit("127.0.0.1")
+        self._mes_pctrl = QSpinBox(); self._mes_pctrl.setRange(1, 65535); self._mes_pctrl.setValue(6050)
+        self._mes_pdata = QSpinBox(); self._mes_pdata.setRange(1, 65535); self._mes_pdata.setValue(6051)
+        self._mes_csv_dir = QLineEdit("")
+        self._mes_csv_dir.setPlaceholderText("(기본: Windows C:\\VISION\\STS, macOS ~/VISION/STS)")
+        self._mes_qf = QSpinBox(); self._mes_qf.setRange(0, 10000); self._mes_qf.setValue(200)
+        self._mes_qb = QSpinBox(); self._mes_qb.setRange(0, 100000); self._mes_qb.setValue(1000)
+        self._mes_rc = QSpinBox(); self._mes_rc.setRange(10, 1000000); self._mes_rc.setValue(1000)
+        self._mes_rd = QSpinBox(); self._mes_rd.setRange(1, 3650); self._mes_rd.setValue(7)
+        self._mes_poll = QSpinBox(); self._mes_poll.setRange(500, 60000); self._mes_poll.setValue(3000); self._mes_poll.setSuffix(" ms")
+
+        mf.addRow("", self._mes_enabled)
+        mf.addRow("호스트:",        self._mes_host)
+        mf.addRow("제어 포트:",     self._mes_pctrl)
+        mf.addRow("데이터 포트:",   self._mes_pdata)
+        mf.addRow("서열 CSV 경로:", self._mes_csv_dir)
+        mf.addRow("앞 큐(대):",     self._mes_qf)
+        mf.addRow("뒤 큐(대):",     self._mes_qb)
+        mf.addRow("보존 건수:",     self._mes_rc)
+        mf.addRow("보존 일수:",     self._mes_rd)
+        mf.addRow("폴링 주기:",     self._mes_poll)
+        outer.addWidget(mes_frame)
 
         # ── 파이프라인 설정 ───────────────────────
         pipe_lbl = QLabel("파이프라인 — 차종 자동 식별")
@@ -2412,7 +2258,8 @@ class SetupPage(QWidget):
 
         # 앱 설정 로드
         self._load_pipeline_config()
-        return w
+        scroll.setWidget(w)
+        return scroll
 
     def _load_pipeline_config(self):
         from app.core.config import AppConfig
@@ -2424,6 +2271,18 @@ class SetupPage(QWidget):
         idx = self._pipe_id_method.findData(cfg.pipeline.id_method)
         if idx >= 0:
             self._pipe_id_method.setCurrentIndex(idx)
+        # MES
+        m = cfg.mes
+        self._mes_enabled.setChecked(m.enabled)
+        self._mes_host.setText(m.host)
+        self._mes_pctrl.setValue(m.port_control)
+        self._mes_pdata.setValue(m.port_data)
+        self._mes_csv_dir.setText(m.csv_dir)
+        self._mes_qf.setValue(m.queue_forward)
+        self._mes_qb.setValue(m.queue_backward)
+        self._mes_rc.setValue(m.retention_count)
+        self._mes_rd.setValue(m.retention_days)
+        self._mes_poll.setValue(m.poll_interval_ms)
 
     def _save_pipeline_config(self):
         from app.core.config import AppConfig
@@ -2433,6 +2292,16 @@ class SetupPage(QWidget):
         cfg.socket.enabled = self._sock_enabled.isChecked()
         cfg.pipeline.id_camera_index = self._pipe_id_cam.value()
         cfg.pipeline.id_method       = self._pipe_id_method.currentData()
+        cfg.mes.enabled          = self._mes_enabled.isChecked()
+        cfg.mes.host             = self._mes_host.text().strip() or "127.0.0.1"
+        cfg.mes.port_control     = self._mes_pctrl.value()
+        cfg.mes.port_data        = self._mes_pdata.value()
+        cfg.mes.csv_dir          = self._mes_csv_dir.text().strip()
+        cfg.mes.queue_forward    = self._mes_qf.value()
+        cfg.mes.queue_backward   = self._mes_qb.value()
+        cfg.mes.retention_count  = self._mes_rc.value()
+        cfg.mes.retention_days   = self._mes_rd.value()
+        cfg.mes.poll_interval_ms = self._mes_poll.value()
         cfg.save()
         # 실행 중인 파이프라인에 즉시 반영
         from app.ui.main_window import MainWindow
@@ -2443,75 +2312,24 @@ class SetupPage(QWidget):
         QMessageBox.information(self, "저장", "파이프라인 설정이 저장되었습니다.")
 
     # ─────────────────────────────────────────
-    # 측정 항목 편집
-    # ─────────────────────────────────────────
-    def _add_measure_item(self):
-        n = len(self.recipe.measurements)
-        item = MeasurementItem(
-            id=f"M{n+1}",
-            name=f"측정{n+1}",
-            type={"캘리퍼": "caliper", "원/홀": "circle",
-                  "각도": "angle"}.get(self._tool_combo.currentText(), "caliper"),
-        )
-        self.recipe.measurements.append(item)
-        self._refresh_measure_table()
-
-    def _del_measure_item(self):
-        row = self._measure_table.currentRow()
-        if 0 <= row < len(self.recipe.measurements):
-            self.recipe.measurements.pop(row)
-            self._refresh_measure_table()
-
-    def _on_measure_row_selected(self, row: int):
-        if 0 <= row < len(self.recipe.measurements):
-            m = self.recipe.measurements[row]
-            self._me_id.setText(m.id)
-            self._me_name.setText(m.name)
-            self._me_nominal.setValue(m.nominal_mm)
-            self._me_upper.setValue(m.upper_tol)
-            self._me_lower.setValue(m.lower_tol)
-            self._me_spc.setChecked(m.spc_enabled)
-            self._me_cam.setValue(m.camera_index)
-
-    def _apply_measure_edit(self):
-        row = self._measure_table.currentRow()
-        if 0 <= row < len(self.recipe.measurements):
-            m = self.recipe.measurements[row]
-            m.id = self._me_id.text()
-            m.name = self._me_name.text()
-            m.nominal_mm = self._me_nominal.value()
-            m.upper_tol = self._me_upper.value()
-            m.lower_tol = self._me_lower.value()
-            m.spc_enabled = self._me_spc.isChecked()
-            m.camera_index = self._me_cam.value()
-            self._refresh_measure_table()
-
-    def _refresh_measure_table(self):
-        self._measure_table.setRowCount(0)
-        for m in self.recipe.measurements:
-            r = self._measure_table.rowCount()
-            self._measure_table.insertRow(r)
-            for c, val in enumerate([
-                m.id, m.name, m.type,
-                f"{m.nominal_mm:.3f}",
-                f"+{m.upper_tol}", f"-{m.lower_tol}",
-                "ON" if m.spc_enabled else "OFF",
-                str(m.camera_index),
-            ]):
-                self._measure_table.setItem(
-                    r, c, QTableWidgetItem(val)
-                )
-
-    # ─────────────────────────────────────────
     # 레시피 로드/저장
     # ─────────────────────────────────────────
     def load_recipe(self, recipe: Recipe):
         self.recipe = recipe
-        self._refresh_measure_table()
         self._refresh_cam_list()
         self._j_vehicle_db.setText(recipe.judgement.vehicle_db_path)
         self._j_compare_db.setChecked(recipe.ocr.compare_vehicle_db)
         self._j_save_ng.setChecked(recipe.judgement.save_ng_image)
+        self._j_save_ok.setChecked(getattr(recipe.judgement, "save_ok_image", False))
+        self._j_save_dir.setText(getattr(recipe.judgement, "save_dir", "") or "")
+        self._j_filename_pattern.setText(
+            getattr(recipe.judgement, "filename_pattern", "")
+            or "{vehicle_id}_{ts}_{options}_{result}"
+        )
+        self._j_option_keys.setPlainText(
+            "\n".join(getattr(recipe.judgement, "option_keys", []) or [])
+        )
+        self._refresh_filename_preview()
         if hasattr(self, "_trigger_page"):
             from app.core.trigger_manager import TriggerRepository
             self._trigger_page.load_triggers(
@@ -2531,11 +2349,21 @@ class SetupPage(QWidget):
                 self._cam_apply()
             if hasattr(self, "_tool_list") and self._tool_list.currentRow() >= 0:
                 self._tool_apply()
-            self._apply_measure_edit()
 
             self.recipe.judgement.vehicle_db_path = self._j_vehicle_db.text()
             self.recipe.ocr.compare_vehicle_db    = self._j_compare_db.isChecked()
             self.recipe.judgement.save_ng_image   = self._j_save_ng.isChecked()
+            self.recipe.judgement.save_ok_image   = self._j_save_ok.isChecked()
+            self.recipe.judgement.save_dir        = self._j_save_dir.text().strip()
+            self.recipe.judgement.filename_pattern = (
+                self._j_filename_pattern.text().strip()
+                or "{vehicle_id}_{ts}_{options}_{result}"
+            )
+            self.recipe.judgement.option_keys = [
+                k.strip()
+                for k in self._j_option_keys.toPlainText().split("\n")
+                if k.strip()
+            ]
 
             if self._active_vt is not None:
                 # ★ Recipe → VehicleType 반영 후 저장
@@ -2553,3 +2381,417 @@ class SetupPage(QWidget):
                 QMessageBox.warning(self, "저장", "활성 차종이 없어 저장할 수 없습니다.")
         except Exception as e:
             QMessageBox.critical(self, "오류", str(e))
+
+    # ══════════════════════════════════════════════
+    # 툴 라이브러리 패널
+    # ══════════════════════════════════════════════
+
+    def _build_tool_library_panel(self) -> QWidget:
+        """전역 툴 라이브러리: 검사 툴 템플릿을 생성·관리하는 전용 탭."""
+        outer_w = QWidget()
+        outer_lay = QVBoxLayout(outer_w)
+        outer_lay.setContentsMargins(0, 0, 0, 0)
+        outer_lay.setSpacing(0)
+
+        # ── 상단 제목 ──────────────────────────────
+        title = QLabel("🔧  툴 라이브러리")
+        title.setStyleSheet(
+            "font-size:15px; font-weight:700; color:#aaa9fc;"
+            " padding:10px 16px 6px 16px;"
+        )
+        outer_lay.addWidget(title)
+
+        splitter = QSplitter(Qt.Horizontal)
+        splitter.setHandleWidth(3)
+        outer_lay.addWidget(splitter, stretch=1)
+
+        # ── 좌측: 툴 목록 ─────────────────────────
+        left_w = QWidget()
+        left_lay = QVBoxLayout(left_w)
+        left_lay.setContentsMargins(10, 6, 6, 10)
+        left_lay.setSpacing(6)
+
+        hdr_row = QHBoxLayout()
+        lbl = QLabel("툴 목록")
+        lbl.setStyleSheet("font-size:12px; font-weight:600; color:#aaa9fc;")
+        hdr_row.addWidget(lbl, stretch=1)
+        btn_lib_add = QPushButton("+ 추가")
+        btn_lib_add.setFixedSize(60, 26)
+        btn_lib_add.clicked.connect(self._lib_tool_add)
+        btn_lib_del = QPushButton("− 삭제")
+        btn_lib_del.setFixedSize(60, 26)
+        btn_lib_del.clicked.connect(self._lib_tool_del)
+        hdr_row.addWidget(btn_lib_add)
+        hdr_row.addWidget(btn_lib_del)
+        left_lay.addLayout(hdr_row)
+
+        self._lib_tool_list = QListWidget()
+        self._lib_tool_list.currentRowChanged.connect(self._lib_on_tool_row_changed)
+        left_lay.addWidget(self._lib_tool_list, stretch=1)
+
+        splitter.addWidget(left_w)
+
+        # ── 우측: 툴 설정 폼 ─────────────────────
+        right_scroll = QScrollArea()
+        right_scroll.setWidgetResizable(True)
+        right_scroll.setFrameShape(QFrame.NoFrame)
+
+        right_w = QWidget()
+        right_lay = QVBoxLayout(right_w)
+        right_lay.setContentsMargins(10, 8, 12, 8)
+        right_lay.setSpacing(8)
+
+        # 이름 / 엔진 / 사양키
+        hdr_frame = QFrame()
+        hdr_frame.setFrameShape(QFrame.StyledPanel)
+        hdr_form = QFormLayout(hdr_frame)
+        hdr_form.setContentsMargins(10, 8, 10, 8)
+        hdr_form.setSpacing(6)
+
+        self._lib_tool_name_edit = QLineEdit()
+        self._lib_tool_engine = QComboBox()
+        self._lib_tool_engine.addItem("딥러닝  (분류)",              "yolo")
+        self._lib_tool_engine.addItem("바코드 인식",                 "barcode")
+        self._lib_tool_engine.addItem("패턴 매칭",                  "pattern")
+        self._lib_tool_engine.addItem("블롭 검출",                  "blob")
+        self._lib_tool_engine.addItem("코그넥스 딥러닝  (vidi2)",   "cognex_dl")
+        self._lib_tool_engine.addItem("OCR 문자 인식",              "ocr")
+        self._lib_tool_engine.addItem("미사용  (검사 없음)",        "none")
+        self._lib_tool_spec_key = QLineEdit()
+        self._lib_tool_spec_key.setPlaceholderText("차종 사양 키  (예: alc_code)")
+
+        hdr_form.addRow("이름:",      self._lib_tool_name_edit)
+        hdr_form.addRow("검사 방식:", self._lib_tool_engine)
+        hdr_form.addRow("사양 키:",   self._lib_tool_spec_key)
+        right_lay.addWidget(hdr_frame)
+
+        # 엔진별 파라미터 스택
+        self._lib_engine_stack = QStackedWidget()
+        self._lib_engine_stack.addWidget(self._build_lib_dl_params())       # 0
+        self._lib_engine_stack.addWidget(self._build_lib_barcode_params())  # 1
+        self._lib_engine_stack.addWidget(self._build_lib_pattern_params())  # 2
+        self._lib_engine_stack.addWidget(self._build_lib_blob_params())     # 3
+        self._lib_engine_stack.addWidget(self._build_lib_cognex_params())   # 4
+        self._lib_engine_stack.addWidget(self._build_lib_ocr_params())      # 5
+        self._lib_engine_stack.addWidget(self._build_lib_none_params())     # 6
+        self._lib_tool_engine.currentIndexChanged.connect(
+            self._lib_engine_stack.setCurrentIndex
+        )
+        right_lay.addWidget(self._lib_engine_stack)
+        right_lay.addStretch()
+
+        right_scroll.setWidget(right_w)
+        splitter.addWidget(right_scroll)
+        splitter.setStretchFactor(0, 0)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([200, 800])
+
+        # ── 하단 버튼 ─────────────────────────────
+        btn_row = QHBoxLayout()
+        btn_row.setContentsMargins(10, 6, 10, 8)
+        btn_apply = QPushButton("저장")
+        btn_apply.setFixedHeight(30)
+        btn_apply.setMinimumWidth(80)
+        btn_apply.setStyleSheet(
+            "background:#2a3a7a; color:#aaa9fc; font-weight:600; padding:4px 14px;"
+        )
+        btn_apply.clicked.connect(self._lib_tool_apply)
+        btn_row.addStretch()
+        btn_row.addWidget(btn_apply)
+        outer_lay.addLayout(btn_row)
+
+        self._lib_refresh_list()
+        return outer_w
+
+    # ── 라이브러리 엔진 파라미터 위젯 ──────────────
+
+    def _build_lib_dl_params(self) -> QWidget:
+        w = QFrame(); w.setFrameShape(QFrame.StyledPanel)
+        f = QFormLayout(w); f.setContentsMargins(10, 8, 10, 8); f.setSpacing(6)
+        self._lib_dl_model_edit = QLineEdit()
+        self._lib_dl_model_edit.setPlaceholderText("모델 파일 경로 (.onnx)")
+        btn = QPushButton("찾기"); btn.setFixedWidth(46)
+        btn.clicked.connect(lambda: self._browse_model_to(self._lib_dl_model_edit))
+        mw = QWidget(); ml = QHBoxLayout(mw); ml.setContentsMargins(0, 0, 0, 0)
+        ml.addWidget(self._lib_dl_model_edit); ml.addWidget(btn)
+        self._lib_dl_conf = QDoubleSpinBox()
+        self._lib_dl_conf.setRange(0.01, 1.0); self._lib_dl_conf.setSingleStep(0.05)
+        self._lib_dl_conf.setValue(0.6)
+        self._lib_dl_iou = QDoubleSpinBox()
+        self._lib_dl_iou.setRange(0.01, 1.0); self._lib_dl_iou.setSingleStep(0.05)
+        self._lib_dl_iou.setValue(0.45)
+        self._lib_dl_device = QComboBox()
+        self._lib_dl_device.addItems(["auto", "cpu", "mps", "cuda"])
+        self._lib_dl_ok_cls = QLineEdit()
+        self._lib_dl_ok_cls.setPlaceholderText("OK 클래스 (쉼표 구분, 비우면 모두 OK)")
+        f.addRow("모델 파일:", mw)
+        f.addRow("신뢰도:",    self._lib_dl_conf)
+        f.addRow("IOU:",       self._lib_dl_iou)
+        f.addRow("디바이스:",  self._lib_dl_device)
+        f.addRow("OK 클래스:", self._lib_dl_ok_cls)
+        return w
+
+    def _build_lib_barcode_params(self) -> QWidget:
+        w = QFrame(); w.setFrameShape(QFrame.StyledPanel)
+        f = QFormLayout(w); f.setContentsMargins(10, 8, 10, 8); f.setSpacing(6)
+        self._lib_bc_patterns = QLineEdit()
+        self._lib_bc_patterns.setPlaceholderText("^KIA,\\d{13}  (정규식, 비우면 모두 허용)")
+        f.addRow("허용 패턴:", self._lib_bc_patterns)
+        return w
+
+    def _build_lib_pattern_params(self) -> QWidget:
+        w = QFrame(); w.setFrameShape(QFrame.StyledPanel)
+        f = QFormLayout(w); f.setContentsMargins(10, 8, 10, 8); f.setSpacing(6)
+        self._lib_pat_model_edit = QLineEdit()
+        self._lib_pat_model_edit.setPlaceholderText("템플릿 이미지 경로 (.png / .jpg)")
+        btn = QPushButton("찾기"); btn.setFixedWidth(46)
+        btn.clicked.connect(lambda: self._browse_model_to(
+            self._lib_pat_model_edit, "이미지 파일 (*.png *.jpg *.jpeg *.bmp)"
+        ))
+        mw = QWidget(); ml = QHBoxLayout(mw); ml.setContentsMargins(0, 0, 0, 0)
+        ml.addWidget(self._lib_pat_model_edit); ml.addWidget(btn)
+        self._lib_pat_conf = QDoubleSpinBox()
+        self._lib_pat_conf.setRange(0.01, 1.0); self._lib_pat_conf.setSingleStep(0.05)
+        self._lib_pat_conf.setValue(0.8)
+        f.addRow("템플릿:",      mw)
+        f.addRow("일치 임계값:", self._lib_pat_conf)
+        return w
+
+    def _build_lib_blob_params(self) -> QWidget:
+        w = QFrame(); w.setFrameShape(QFrame.StyledPanel)
+        f = QFormLayout(w); f.setContentsMargins(10, 8, 10, 8); f.setSpacing(6)
+        self._lib_blob_lo  = QSpinBox(); self._lib_blob_lo.setRange(0, 255)
+        self._lib_blob_hi  = QSpinBox(); self._lib_blob_hi.setRange(0, 255)
+        self._lib_blob_hi.setValue(255)
+        self._lib_blob_min = QSpinBox(); self._lib_blob_min.setRange(0, 10_000_000)
+        self._lib_blob_max = QSpinBox(); self._lib_blob_max.setRange(0, 10_000_000)
+        self._lib_blob_max.setValue(1_000_000)
+        f.addRow("밝기 하한 (lo):", self._lib_blob_lo)
+        f.addRow("밝기 상한 (hi):", self._lib_blob_hi)
+        f.addRow("최소 픽셀 수:",   self._lib_blob_min)
+        f.addRow("최대 픽셀 수:",   self._lib_blob_max)
+        return w
+
+    def _build_lib_cognex_params(self) -> QWidget:
+        w = QFrame(); w.setFrameShape(QFrame.StyledPanel)
+        f = QFormLayout(w); f.setContentsMargins(10, 8, 10, 8); f.setSpacing(6)
+        self._lib_cdl_model_edit = QLineEdit()
+        self._lib_cdl_model_edit.setPlaceholderText("ViDi 런타임 데이터베이스 경로")
+        btn = QPushButton("…"); btn.setFixedWidth(28)
+        btn.clicked.connect(lambda: self._browse_model_to(
+            self._lib_cdl_model_edit, "ViDi 런타임 DB (*.vidb);;모든 파일 (*)"
+        ))
+        mw = QWidget(); ml = QHBoxLayout(mw); ml.setContentsMargins(0, 0, 0, 0)
+        ml.addWidget(self._lib_cdl_model_edit); ml.addWidget(btn)
+        self._lib_cdl_conf = QDoubleSpinBox()
+        self._lib_cdl_conf.setRange(0.0, 1.0); self._lib_cdl_conf.setSingleStep(0.05)
+        self._lib_cdl_conf.setValue(0.5)
+        self._lib_cdl_stream = QLineEdit(); self._lib_cdl_stream.setPlaceholderText("Stream1")
+        self._lib_cdl_tool   = QLineEdit(); self._lib_cdl_tool.setPlaceholderText("(비우면 전체 실행)")
+        self._lib_cdl_ok_cls = QLineEdit(); self._lib_cdl_ok_cls.setPlaceholderText("OK, PASS")
+        f.addRow("런타임 DB:", mw)
+        f.addRow("임계값:",    self._lib_cdl_conf)
+        f.addRow("스트림:",    self._lib_cdl_stream)
+        f.addRow("툴 이름:",   self._lib_cdl_tool)
+        f.addRow("OK 클래스:", self._lib_cdl_ok_cls)
+        return w
+
+    def _build_lib_ocr_params(self) -> QWidget:
+        w = QFrame(); w.setFrameShape(QFrame.StyledPanel)
+        f = QFormLayout(w); f.setContentsMargins(10, 8, 10, 8); f.setSpacing(6)
+        self._lib_ocr_engine_cmb = QComboBox()
+        self._lib_ocr_engine_cmb.addItem("EasyOCR  (권장·빠름)", "easyocr")
+        self._lib_ocr_engine_cmb.addItem("PaddleOCR  (경량)", "paddleocr")
+        self._lib_ocr_engine_cmb.addItem("Qwen3-VL  (최고 정확도)", "qwen3vl")
+        self._lib_ocr_lang_edit = QLineEdit()
+        self._lib_ocr_lang_edit.setPlaceholderText("korean / en")
+        self._lib_ocr_pattern_edit = QLineEdit()
+        self._lib_ocr_pattern_edit.setPlaceholderText("정규식 패턴 (비우면 전체 허용)")
+        self._lib_ocr_model_id_edit = QLineEdit()
+        self._lib_ocr_model_id_edit.setPlaceholderText("/path/to/Qwen3-VL-8B-Instruct")
+        self._lib_ocr_quantize_chk = QCheckBox("8-bit 양자화")
+        self._lib_ocr_model_lbl = QLabel("모델 경로:")
+        self._lib_ocr_quantize_lbl = QLabel("")
+        f.addRow("OCR 엔진:",    self._lib_ocr_engine_cmb)
+        f.addRow("언어:",        self._lib_ocr_lang_edit)
+        f.addRow("텍스트 패턴:", self._lib_ocr_pattern_edit)
+        f.addRow(self._lib_ocr_model_lbl,    self._lib_ocr_model_id_edit)
+        f.addRow(self._lib_ocr_quantize_lbl, self._lib_ocr_quantize_chk)
+
+        def _toggle(idx):
+            is_q = self._lib_ocr_engine_cmb.currentData() == "qwen3vl"
+            self._lib_ocr_model_id_edit.setVisible(is_q)
+            self._lib_ocr_model_lbl.setVisible(is_q)
+            self._lib_ocr_quantize_chk.setVisible(is_q)
+            self._lib_ocr_quantize_lbl.setVisible(is_q)
+            self._lib_ocr_lang_edit.setEnabled(not is_q)
+        self._lib_ocr_engine_cmb.currentIndexChanged.connect(_toggle)
+        _toggle(0)
+        return w
+
+    def _build_lib_none_params(self) -> QWidget:
+        w = QFrame(); w.setFrameShape(QFrame.StyledPanel)
+        lay = QVBoxLayout(w); lay.setContentsMargins(10, 12, 10, 12)
+        lbl = QLabel("이 툴에서는 검사를 수행하지 않습니다.")
+        lbl.setStyleSheet("color:#555; font-size:12px;")
+        lbl.setAlignment(Qt.AlignCenter)
+        lay.addWidget(lbl)
+        return w
+
+    # ── 라이브러리 CRUD ────────────────────────────
+
+    def _lib_refresh_list(self):
+        from app.core.tool_library import ToolLibraryRepository
+        self._lib_tool_list.blockSignals(True)
+        self._lib_tool_list.clear()
+        for t in ToolLibraryRepository.instance().all():
+            item = QListWidgetItem(f"{t.name}  [{t.engine}]")
+            item.setData(Qt.UserRole, t.id)
+            self._lib_tool_list.addItem(item)
+        self._lib_tool_list.blockSignals(False)
+
+    def _lib_tool_add(self):
+        from app.core.recipe import InspectionTool
+        from app.core.tool_library import ToolLibraryRepository
+        n = self._lib_tool_list.count() + 1
+        tool = ToolLibraryRepository.instance().add(
+            InspectionTool(name=f"새 툴 {n}", engine="yolo")
+        )
+        self._lib_refresh_list()
+        for i in range(self._lib_tool_list.count()):
+            if self._lib_tool_list.item(i).data(Qt.UserRole) == tool.id:
+                self._lib_tool_list.setCurrentRow(i)
+                break
+
+    def _lib_tool_del(self):
+        from app.core.tool_library import ToolLibraryRepository
+        item = self._lib_tool_list.currentItem()
+        if not item:
+            return
+        tool_id = item.data(Qt.UserRole)
+        ToolLibraryRepository.instance().delete(tool_id)
+        self._lib_refresh_list()
+
+    def _lib_tool_apply(self):
+        from app.core.tool_library import ToolLibraryRepository
+        item = self._lib_tool_list.currentItem()
+        if not item:
+            return
+        tool_id = item.data(Qt.UserRole)
+        repo = ToolLibraryRepository.instance()
+        tool = repo.get(tool_id)
+        if not tool:
+            return
+
+        tool.name    = self._lib_tool_name_edit.text().strip() or tool.name
+        tool.engine  = self._lib_tool_engine.currentData() or "yolo"
+        tool.spec_key = self._lib_tool_spec_key.text().strip()
+
+        if tool.engine == "yolo":
+            tool.model_path           = self._lib_dl_model_edit.text().strip()
+            tool.confidence_threshold = self._lib_dl_conf.value()
+            tool.iou_threshold        = self._lib_dl_iou.value()
+            tool.device               = self._lib_dl_device.currentText()
+            tool.ok_classes           = [c.strip() for c in
+                                         self._lib_dl_ok_cls.text().split(",") if c.strip()]
+        elif tool.engine == "barcode":
+            tool.ok_classes = [c.strip() for c in
+                                self._lib_bc_patterns.text().split(",") if c.strip()]
+        elif tool.engine == "pattern":
+            tool.model_path           = self._lib_pat_model_edit.text().strip()
+            tool.confidence_threshold = self._lib_pat_conf.value()
+        elif tool.engine == "blob":
+            tool.ok_classes = [
+                f"lo={self._lib_blob_lo.value()}",
+                f"hi={self._lib_blob_hi.value()}",
+                f"min={self._lib_blob_min.value()}",
+                f"max={self._lib_blob_max.value()}",
+            ]
+        elif tool.engine == "cognex_dl":
+            tool.model_path           = self._lib_cdl_model_edit.text().strip()
+            tool.confidence_threshold = self._lib_cdl_conf.value()
+            stream_val = self._lib_cdl_stream.text().strip() or "Stream1"
+            tool_val   = self._lib_cdl_tool.text().strip()
+            ok_cls     = [c.strip() for c in
+                          self._lib_cdl_ok_cls.text().split(",") if c.strip()]
+            tool.ok_classes = [f"stream={stream_val}"]
+            if tool_val:
+                tool.ok_classes.append(f"tool={tool_val}")
+            tool.ok_classes.extend(ok_cls)
+        elif tool.engine == "ocr":
+            engine_val  = self._lib_ocr_engine_cmb.currentData() or "easyocr"
+            lang_val    = self._lib_ocr_lang_edit.text().strip() or "korean"
+            pattern_val = self._lib_ocr_pattern_edit.text().strip()
+            model_id    = self._lib_ocr_model_id_edit.text().strip()
+            quantize    = self._lib_ocr_quantize_chk.isChecked()
+            tool.ok_classes = [f"engine={engine_val}", f"lang={lang_val}"]
+            if pattern_val:
+                tool.ok_classes.append(f"pattern={pattern_val}")
+            if engine_val == "qwen3vl" and model_id:
+                tool.ok_classes.append(f"model_id={model_id}")
+            if quantize:
+                tool.ok_classes.append("quantize=1")
+
+        repo.update(tool)
+        # 목록 표시명 갱신
+        item.setText(f"{tool.name}  [{tool.engine}]")
+        QMessageBox.information(self, "저장", f"'{tool.name}' 이(가) 라이브러리에 저장되었습니다.")
+
+    def _lib_on_tool_row_changed(self, row: int):
+        from app.core.tool_library import ToolLibraryRepository
+        item = self._lib_tool_list.item(row)
+        if not item:
+            return
+        tool = ToolLibraryRepository.instance().get(item.data(Qt.UserRole))
+        if not tool:
+            return
+        self._lib_load_tool_to_form(tool)
+
+    def _lib_load_tool_to_form(self, tool):
+        """라이브러리 툴 → 폼 위젯에 채우기."""
+        self._lib_tool_name_edit.setText(tool.name)
+        self._lib_tool_spec_key.setText(tool.spec_key)
+
+        engine_map = {
+            "yolo": 0, "barcode": 1, "pattern": 2,
+            "blob": 3, "cognex_dl": 4, "ocr": 5, "none": 6,
+        }
+        self._lib_tool_engine.setCurrentIndex(engine_map.get(tool.engine, 0))
+
+        kv = {item.split("=")[0].strip(): item.split("=", 1)[1].strip()
+              for item in tool.ok_classes if "=" in item}
+
+        if tool.engine == "yolo":
+            self._lib_dl_model_edit.setText(tool.model_path)
+            self._lib_dl_conf.setValue(tool.confidence_threshold)
+            self._lib_dl_iou.setValue(tool.iou_threshold)
+            idx = self._lib_dl_device.findText(tool.device)
+            self._lib_dl_device.setCurrentIndex(max(0, idx))
+            plain_cls = [c for c in tool.ok_classes if "=" not in c]
+            self._lib_dl_ok_cls.setText(", ".join(plain_cls))
+        elif tool.engine == "barcode":
+            self._lib_bc_patterns.setText(", ".join(tool.ok_classes))
+        elif tool.engine == "pattern":
+            self._lib_pat_model_edit.setText(tool.model_path)
+            self._lib_pat_conf.setValue(tool.confidence_threshold)
+        elif tool.engine == "blob":
+            self._lib_blob_lo.setValue(int(kv.get("lo", 0)))
+            self._lib_blob_hi.setValue(int(kv.get("hi", 255)))
+            self._lib_blob_min.setValue(int(kv.get("min", 0)))
+            self._lib_blob_max.setValue(int(kv.get("max", 1_000_000)))
+        elif tool.engine == "cognex_dl":
+            self._lib_cdl_model_edit.setText(tool.model_path)
+            self._lib_cdl_conf.setValue(tool.confidence_threshold)
+            self._lib_cdl_stream.setText(kv.get("stream", "Stream1"))
+            self._lib_cdl_tool.setText(kv.get("tool", ""))
+            ok_cls = [c for c in tool.ok_classes
+                      if not c.startswith("stream=") and not c.startswith("tool=")]
+            self._lib_cdl_ok_cls.setText(", ".join(ok_cls))
+        elif tool.engine == "ocr":
+            engine_val = kv.get("engine", "easyocr")
+            idx = self._lib_ocr_engine_cmb.findData(engine_val)
+            self._lib_ocr_engine_cmb.setCurrentIndex(max(0, idx))
+            self._lib_ocr_lang_edit.setText(kv.get("lang", "korean"))
+            self._lib_ocr_pattern_edit.setText(kv.get("pattern", ""))
+            self._lib_ocr_model_id_edit.setText(kv.get("model_id", ""))
+            self._lib_ocr_quantize_chk.setChecked(kv.get("quantize", "0") == "1")

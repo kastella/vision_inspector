@@ -5,18 +5,18 @@ app/ui/dialogs/startup_loading_dialog.py
 """
 from __future__ import annotations
 import logging
+from pathlib import Path
 
-from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout,
-    QLabel, QProgressBar, QPushButton,
-)
+from PySide6.QtWidgets import QDialog
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFont
 
 from app.core.adapter_registry import AdapterRegistry
 from app.core.vehicle_type import VehicleType
+from app.ui._ui_loader import load_ui
 
 logger = logging.getLogger(__name__)
+
+_UI_PATH = Path(__file__).parent / "startup_loading_dialog.ui"
 
 
 class StartupLoadingDialog(QDialog):
@@ -45,45 +45,9 @@ class StartupLoadingDialog(QDialog):
         self.setFixedWidth(480)
         self.setModal(True)
 
-        root = QVBoxLayout(self)
-        root.setSpacing(16)
-        root.setContentsMargins(32, 32, 32, 32)
-
-        # 앱 이름
-        lbl_title = QLabel("Vision Inspector")
-        font = QFont()
-        font.setPointSize(18)
-        font.setBold(True)
-        lbl_title.setFont(font)
-        lbl_title.setAlignment(Qt.AlignCenter)
-        root.addWidget(lbl_title)
-
-        # 차종 이름
-        self._lbl_vt = QLabel(f"차종: {self._active_vt.name}")
-        self._lbl_vt.setAlignment(Qt.AlignCenter)
-        root.addWidget(self._lbl_vt)
-
-        # 상태 텍스트
-        self._lbl_status = QLabel("모델 로딩 중…")
-        self._lbl_status.setAlignment(Qt.AlignCenter)
-        root.addWidget(self._lbl_status)
-
-        # 진행바
-        self._progress = QProgressBar()
-        self._progress.setRange(0, 100)
-        self._progress.setValue(0)
-        self._progress.setTextVisible(True)
-        self._progress.setFixedHeight(22)
-        root.addWidget(self._progress)
-
-        # 하단 버튼 행 (건너뛰기)
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        self._btn_skip = QPushButton("건너뛰기")
-        self._btn_skip.setFixedWidth(100)
+        load_ui(self, _UI_PATH)
+        self._lbl_vt.setText(f"차종: {self._active_vt.name}")
         self._btn_skip.clicked.connect(self._on_skip)
-        btn_row.addWidget(self._btn_skip)
-        root.addLayout(btn_row)
 
     # ── 로딩 시작 ────────────────────────────────
     def _start_loading(self):

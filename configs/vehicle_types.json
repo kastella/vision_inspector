@@ -99,19 +99,9 @@
         "id": "T1",
         "name": "툴1",
         "camera_index": 0,
-        "engine": "ocr",
-        "model_path": "",
-        "ok_classes": [
-          "engine=paddleocr",
-          "lang=en",
-          "pattern=^[A-Z0-9]{4}$",
-          "roi_x=58",
-          "roi_y=923",
-          "roi_w=1170",
-          "roi_h=663",
-          "model_id=Qwen/Qwen3-VL-8B-Instruct",
-          "quantize=0"
-        ],
+        "engine": "yolo",
+        "model_path": "/Users/ms_c/runs/classify/runs/train/exp12/weights/best.onnx",
+        "ok_classes": [],
         "spec_key": "",
         "confidence_threshold": 0.6,
         "iou_threshold": 0.45,
@@ -122,6 +112,19 @@
           1228,
           1586
         ]
+      },
+      {
+        "id": "T2",
+        "name": "툴2",
+        "camera_index": 1,
+        "engine": "yolo",
+        "model_path": "/Users/ms_c/프로그램/runs/train/exp/weights/best.onnx",
+        "ok_classes": [],
+        "spec_key": "",
+        "confidence_threshold": 0.6,
+        "iou_threshold": 0.45,
+        "device": "auto",
+        "roi": []
       }
     ],
     "measurements": [],
@@ -146,7 +149,10 @@
       "vehicle_db_path": "vehicle_db/vehicles.json",
       "vehicle_id_field": "ocr_result",
       "save_ng_image": true,
-      "save_ok_image": false
+      "save_ok_image": false,
+      "save_dir": "",
+      "filename_pattern": "{vehicle_id}_{ts}_{options}_{result}",
+      "option_keys": []
     }
   }
 ]

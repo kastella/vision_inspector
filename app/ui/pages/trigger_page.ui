@@ -1,0 +1,400 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>trigger_form</class>
+ <widget class="QWidget" name="trigger_form">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>1200</width><height>800</height></rect>
+  </property>
+  <layout class="QHBoxLayout" name="root_layout">
+   <property name="leftMargin"><number>0</number></property>
+   <property name="topMargin"><number>0</number></property>
+   <property name="rightMargin"><number>0</number></property>
+   <property name="bottomMargin"><number>0</number></property>
+   <property name="spacing"><number>0</number></property>
+
+   <item>
+    <widget class="QSplitter" name="h_splitter">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+
+     <!-- 왼쪽: 트리거 목록 -->
+     <widget class="QWidget" name="_left_panel">
+      <property name="maximumSize">
+       <size><width>280</width><height>16777215</height></size>
+      </property>
+      <layout class="QVBoxLayout" name="left_layout">
+       <property name="leftMargin"><number>12</number></property>
+       <property name="topMargin"><number>12</number></property>
+       <property name="rightMargin"><number>8</number></property>
+       <property name="bottomMargin"><number>12</number></property>
+       <property name="spacing"><number>6</number></property>
+
+       <item>
+        <widget class="QLabel" name="lbl_list_header">
+         <property name="text"><string>트리거 목록</string></property>
+         <property name="styleSheet">
+          <string>font-size:13px; font-weight:600; color:#c9d1d9;</string>
+         </property>
+        </widget>
+       </item>
+
+       <item>
+        <widget class="QLabel" name="lbl_drag_hint">
+         <property name="text"><string>↕ 드래그로 실행 순서 변경</string></property>
+         <property name="styleSheet"><string>font-size:11px; color:#666;</string></property>
+        </widget>
+       </item>
+
+       <item>
+        <widget class="_DragList" name="_list">
+         <property name="sizePolicy">
+          <sizepolicy hsizetype="Expanding" vsizetype="Expanding"/>
+         </property>
+        </widget>
+       </item>
+
+       <item>
+        <layout class="QHBoxLayout" name="btn_list_row">
+         <item>
+          <widget class="QPushButton" name="btn_add">
+           <property name="text"><string>+ 추가</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btn_del">
+           <property name="text"><string>삭제</string></property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+      </layout>
+     </widget>
+
+     <!-- 오른쪽: 상세 설정 스크롤 영역 -->
+     <widget class="QScrollArea" name="_right_scroll">
+      <property name="widgetResizable"><bool>true</bool></property>
+      <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+
+      <widget class="QWidget" name="_right_inner">
+       <property name="geometry">
+        <rect><x>0</x><y>0</y><width>900</width><height>700</height></rect>
+       </property>
+       <layout class="QVBoxLayout" name="right_layout">
+        <property name="leftMargin"><number>16</number></property>
+        <property name="topMargin"><number>16</number></property>
+        <property name="rightMargin"><number>16</number></property>
+        <property name="bottomMargin"><number>16</number></property>
+        <property name="spacing"><number>12</number></property>
+
+        <!-- 공통 설정 -->
+        <item>
+         <widget class="QGroupBox" name="gb_common">
+          <property name="title"><string>공통 설정</string></property>
+          <layout class="QFormLayout" name="common_form">
+           <property name="horizontalSpacing"><number>8</number></property>
+           <property name="verticalSpacing"><number>8</number></property>
+
+           <item row="0" column="0">
+            <widget class="QLabel">
+             <property name="text"><string>이름:</string></property>
+            </widget>
+           </item>
+           <item row="0" column="1">
+            <widget class="QLineEdit" name="_edit_name"/>
+           </item>
+
+           <item row="1" column="0">
+            <widget class="QLabel">
+             <property name="text"><string/></property>
+            </widget>
+           </item>
+           <item row="1" column="1">
+            <widget class="QCheckBox" name="_chk_enabled">
+             <property name="text"><string>활성화</string></property>
+             <property name="checked"><bool>true</bool></property>
+            </widget>
+           </item>
+
+           <item row="2" column="0">
+            <widget class="QLabel">
+             <property name="text"><string>트리거 타입:</string></property>
+            </widget>
+           </item>
+           <item row="2" column="1">
+            <widget class="QComboBox" name="_cmb_type">
+             <item><property name="text"><string>소프트웨어 (수동/프로그램)</string></property></item>
+             <item><property name="text"><string>DIO 접점</string></property></item>
+             <item><property name="text"><string>거리 센서</string></property></item>
+            </widget>
+           </item>
+
+           <item row="3" column="0">
+            <widget class="QLabel">
+             <property name="text"><string>카메라 할당:</string></property>
+            </widget>
+           </item>
+           <item row="3" column="1">
+            <widget class="QLineEdit" name="_edit_cameras">
+             <property name="placeholderText"><string>예: 0,2  (빈칸=전체 카메라)</string></property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+
+        <!-- 타입별 스택 -->
+        <item>
+         <widget class="QStackedWidget" name="_type_stack">
+
+          <!-- 페이지 0: 소프트웨어 -->
+          <widget class="QGroupBox" name="gb_software">
+           <property name="title"><string>소프트웨어 트리거</string></property>
+           <layout class="QVBoxLayout" name="software_layout">
+            <item>
+             <widget class="QLabel" name="lbl_software_info">
+              <property name="text"><string>이 트리거는 UI의 '단일 검사' 버튼 또는
+외부 소프트웨어 호출로 트리거됩니다.
+별도 하드웨어 설정이 필요 없습니다.</string></property>
+              <property name="styleSheet"><string>color:#888; font-size:12px;</string></property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+
+          <!-- 페이지 1: DIO -->
+          <widget class="QWidget" name="_dio_pane">
+           <layout class="QVBoxLayout" name="dio_layout">
+            <property name="leftMargin"><number>0</number></property>
+            <property name="topMargin"><number>0</number></property>
+            <property name="rightMargin"><number>0</number></property>
+            <property name="bottomMargin"><number>0</number></property>
+            <property name="spacing"><number>10</number></property>
+
+            <!-- DIO 통신 설정 -->
+            <item>
+             <widget class="QGroupBox" name="gb_dio_comm">
+              <property name="title"><string>통신 설정</string></property>
+              <layout class="QFormLayout" name="dio_comm_form">
+               <property name="horizontalSpacing"><number>8</number></property>
+               <property name="verticalSpacing"><number>8</number></property>
+
+               <item row="0" column="0">
+                <widget class="QLabel">
+                 <property name="text"><string>프로토콜:</string></property>
+                </widget>
+               </item>
+               <item row="0" column="1">
+                <widget class="QComboBox" name="_dio_protocol">
+                 <item><property name="text"><string>Advantech DAQNavi (PCI/USB)</string></property></item>
+                 <item><property name="text"><string>Modbus TCP</string></property></item>
+                 <item><property name="text"><string>Modbus RTU</string></property></item>
+                 <item><property name="text"><string>디지털 직접 입력 (시리얼)</string></property></item>
+                </widget>
+               </item>
+
+               <item row="1" column="0">
+                <widget class="QLabel">
+                 <property name="text"><string>포트/주소:</string></property>
+                </widget>
+               </item>
+               <item row="1" column="1">
+                <widget class="QLineEdit" name="_dio_port">
+                 <property name="placeholderText">
+                  <string>Advantech: PCI-1730U,BID#0  |  Modbus TCP: 192.168.1.10:502  |  RTU/시리얼: COM3</string>
+                 </property>
+                </widget>
+               </item>
+
+               <item row="2" column="0">
+                <widget class="QLabel">
+                 <property name="text"><string>감지 엣지:</string></property>
+                </widget>
+               </item>
+               <item row="2" column="1">
+                <widget class="QComboBox" name="_dio_edge">
+                 <item><property name="text"><string>상승 엣지 (OFF→ON)</string></property></item>
+                 <item><property name="text"><string>하강 엣지 (ON→OFF)</string></property></item>
+                </widget>
+               </item>
+
+               <item row="3" column="0">
+                <widget class="QLabel">
+                 <property name="text"><string>디바운스:</string></property>
+                </widget>
+               </item>
+               <item row="3" column="1">
+                <widget class="QSpinBox" name="_dio_debounce">
+                 <property name="minimum"><number>0</number></property>
+                 <property name="maximum"><number>10000</number></property>
+                 <property name="value"><number>10</number></property>
+                 <property name="suffix"><string> ms</string></property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+            </item>
+
+            <!-- DIO 접점 그리드 (버튼은 Python에서 동적 생성) -->
+            <item>
+             <widget class="QGroupBox" name="_gb_dio_grid">
+              <property name="title"><string>접점 선택  (클릭: 미사용 → 사전조건 → 트리거 → 미사용)</string></property>
+              <layout class="QVBoxLayout" name="dio_grid_layout">
+               <property name="spacing"><number>6</number></property>
+               <!-- 범례·버튼 그리드·요약·초기화는 Python에서 동적 삽입 -->
+              </layout>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+
+          <!-- 페이지 2: 거리 센서 -->
+          <widget class="QGroupBox" name="gb_dist">
+           <property name="title"><string>거리 센서 설정</string></property>
+           <layout class="QFormLayout" name="dist_form">
+            <property name="horizontalSpacing"><number>8</number></property>
+            <property name="verticalSpacing"><number>8</number></property>
+
+            <item row="0" column="0">
+             <widget class="QLabel">
+              <property name="text"><string>통신 방식:</string></property>
+             </widget>
+            </item>
+            <item row="0" column="1">
+             <widget class="QComboBox" name="_dist_protocol">
+              <item><property name="text"><string>시리얼 (RS-232/485)</string></property></item>
+              <item><property name="text"><string>TCP</string></property></item>
+             </widget>
+            </item>
+
+            <item row="1" column="0">
+             <widget class="QLabel">
+              <property name="text"><string>포트/주소:</string></property>
+             </widget>
+            </item>
+            <item row="1" column="1">
+             <widget class="QLineEdit" name="_dist_port">
+              <property name="placeholderText">
+               <string>시리얼: COM4 / /dev/ttyUSB1   TCP: 192.168.1.20:9000</string>
+              </property>
+             </widget>
+            </item>
+
+            <item row="2" column="0">
+             <widget class="QLabel" name="_lbl_baud">
+              <property name="text"><string>보드레이트:</string></property>
+             </widget>
+            </item>
+            <item row="2" column="1">
+             <widget class="QComboBox" name="_dist_baud">
+              <item><property name="text"><string>9600</string></property></item>
+              <item><property name="text"><string>19200</string></property></item>
+              <item><property name="text"><string>38400</string></property></item>
+              <item><property name="text"><string>57600</string></property></item>
+              <item><property name="text"><string>115200</string></property></item>
+             </widget>
+            </item>
+
+            <item row="3" column="0">
+             <widget class="QLabel">
+              <property name="text"><string>임계 거리:</string></property>
+             </widget>
+            </item>
+            <item row="3" column="1">
+             <widget class="QDoubleSpinBox" name="_dist_threshold">
+              <property name="minimum"><double>-99999.000000</double></property>
+              <property name="maximum"><double>99999.000000</double></property>
+              <property name="decimals"><number>2</number></property>
+              <property name="suffix"><string> mm</string></property>
+             </widget>
+            </item>
+
+            <item row="4" column="0">
+             <widget class="QLabel">
+              <property name="text"><string>허용 범위 ±:</string></property>
+             </widget>
+            </item>
+            <item row="4" column="1">
+             <widget class="QDoubleSpinBox" name="_dist_window">
+              <property name="minimum"><double>0.010000</double></property>
+              <property name="maximum"><double>9999.000000</double></property>
+              <property name="value"><double>5.000000</double></property>
+              <property name="decimals"><number>2</number></property>
+              <property name="suffix"><string> mm</string></property>
+              <property name="toolTip"><string>threshold ± window 범위 안으로 들어오면 트리거</string></property>
+             </widget>
+            </item>
+
+            <item row="5" column="0">
+             <widget class="QLabel">
+              <property name="text"><string>진입 방향:</string></property>
+             </widget>
+            </item>
+            <item row="5" column="1">
+             <widget class="QComboBox" name="_dist_direction">
+              <item><property name="text"><string>방향 무관</string></property></item>
+              <item><property name="text"><string>증가 방향</string></property></item>
+              <item><property name="text"><string>감소 방향</string></property></item>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+
+         </widget>
+        </item>
+
+        <!-- 스트레치 -->
+        <item>
+         <spacer name="right_spacer">
+          <property name="orientation"><enum>Qt::Vertical</enum></property>
+          <property name="sizeHint" stdset="0">
+           <size><width>20</width><height>40</height></size>
+          </property>
+         </spacer>
+        </item>
+
+        <!-- 저장 상태 레이블 -->
+        <item>
+         <widget class="QLabel" name="_lbl_save_status">
+          <property name="text"><string/></property>
+          <property name="styleSheet"><string>font-size:11px; color:#4caf50;</string></property>
+          <property name="wordWrap"><bool>true</bool></property>
+         </widget>
+        </item>
+
+        <!-- 저장 버튼 행 -->
+        <item>
+         <layout class="QHBoxLayout" name="save_btn_row">
+          <item>
+           <spacer>
+            <property name="orientation"><enum>Qt::Horizontal</enum></property>
+            <property name="sizeHint" stdset="0">
+             <size><width>40</width><height>20</height></size>
+            </property>
+           </spacer>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btn_apply">
+            <property name="text"><string>저장</string></property>
+            <property name="minimumWidth"><number>100</number></property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+
+       </layout>
+      </widget>
+     </widget>
+
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>_DragList</class>
+   <extends>QListWidget</extends>
+   <header>app/ui/pages/trigger_page</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

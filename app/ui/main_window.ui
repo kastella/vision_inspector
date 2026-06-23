@@ -1,0 +1,154 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>main_form</class>
+ <widget class="QWidget" name="main_form">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>1400</width><height>900</height></rect>
+  </property>
+  <layout class="QVBoxLayout" name="root_layout">
+   <property name="leftMargin"><number>0</number></property>
+   <property name="topMargin"><number>0</number></property>
+   <property name="rightMargin"><number>0</number></property>
+   <property name="bottomMargin"><number>0</number></property>
+   <property name="spacing"><number>0</number></property>
+
+   <!-- 툴바 -->
+   <item>
+    <widget class="QWidget" name="toolbar">
+     <property name="minimumSize">
+      <size><width>0</width><height>48</height></size>
+     </property>
+     <property name="maximumSize">
+      <size><width>16777215</width><height>48</height></size>
+     </property>
+     <layout class="QHBoxLayout" name="toolbar_layout">
+      <property name="leftMargin"><number>12</number></property>
+      <property name="topMargin"><number>0</number></property>
+      <property name="rightMargin"><number>12</number></property>
+      <property name="bottomMargin"><number>0</number></property>
+
+      <item>
+       <widget class="QPushButton" name="btn_start">
+        <property name="text"><string>▶  검사 시작</string></property>
+        <property name="minimumSize"><size><width>120</width><height>0</height></size></property>
+        <property name="maximumSize"><size><width>120</width><height>16777215</height></size></property>
+       </widget>
+      </item>
+
+      <item>
+       <widget class="QPushButton" name="btn_stop">
+        <property name="text"><string>■  정지</string></property>
+        <property name="minimumSize"><size><width>100</width><height>0</height></size></property>
+        <property name="maximumSize"><size><width>100</width><height>16777215</height></size></property>
+        <property name="enabled"><bool>false</bool></property>
+       </widget>
+      </item>
+
+      <item>
+       <widget class="QPushButton" name="btn_trigger">
+        <property name="text"><string>▷  단일 검사</string></property>
+        <property name="minimumSize"><size><width>110</width><height>0</height></size></property>
+        <property name="maximumSize"><size><width>110</width><height>16777215</height></size></property>
+       </widget>
+      </item>
+
+      <item>
+       <widget class="QPushButton" name="btn_emulator">
+        <property name="text"><string>⚙  DIO 에뮬</string></property>
+        <property name="minimumSize"><size><width>100</width><height>0</height></size></property>
+        <property name="maximumSize"><size><width>100</width><height>16777215</height></size></property>
+        <property name="enabled"><bool>false</bool></property>
+        <property name="toolTip"><string>DIO 접점 에뮬레이터 — 하드웨어 없이 채널 ON/OFF 시뮬레이션</string></property>
+       </widget>
+      </item>
+
+      <item>
+       <widget class="QPushButton" name="btn_mes_monitor">
+        <property name="text"><string>📡  SDOP 모니터</string></property>
+        <property name="minimumSize"><size><width>130</width><height>0</height></size></property>
+        <property name="maximumSize"><size><width>130</width><height>16777215</height></size></property>
+        <property name="toolTip"><string>백그라운드로 돌고 있는 SDOP 통신 모니터 창 열기</string></property>
+       </widget>
+      </item>
+
+      <item>
+       <widget class="QPushButton" name="btn_auto_test">
+        <property name="text"><string>🧪  자동검사 테스트</string></property>
+        <property name="minimumSize"><size><width>150</width><height>0</height></size></property>
+        <property name="maximumSize"><size><width>150</width><height>16777215</height></size></property>
+        <property name="toolTip"><string>트리거→사양조회→검사→표출→전송→대기 시퀀스를 더미 데이터로 테스트</string></property>
+       </widget>
+      </item>
+
+      <item>
+       <widget class="QPushButton" name="btn_collect">
+        <property name="text"><string>📦  크롭 수집</string></property>
+        <property name="minimumSize"><size><width>120</width><height>0</height></size></property>
+        <property name="maximumSize"><size><width>120</width><height>16777215</height></size></property>
+        <property name="checkable"><bool>true</bool></property>
+        <property name="toolTip"><string>ON일 때 검출 박스마다 tool.crop_offset 영역을 잘라 분류 학습용 데이터로 저장</string></property>
+       </widget>
+      </item>
+
+      <!-- 카메라 레이블 앞 간격 -->
+      <item>
+       <spacer name="cam_pre_spacer">
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+        <property name="sizeType"><enum>QSizePolicy::Fixed</enum></property>
+        <property name="sizeHint" stdset="0">
+         <size><width>24</width><height>0</height></size>
+        </property>
+       </spacer>
+      </item>
+
+      <item>
+       <widget class="QLabel" name="lbl_cam_label">
+        <property name="text"><string>카메라:</string></property>
+       </widget>
+      </item>
+
+      <!-- 카메라 인디케이터 컨테이너 (Python에서 동적 도트 삽입) -->
+      <item>
+       <widget class="QWidget" name="_cam_container">
+        <property name="sizePolicy">
+         <sizepolicy hsizetype="Minimum" vsizetype="Preferred"/>
+        </property>
+        <layout class="QHBoxLayout" name="_cam_container_layout">
+         <property name="leftMargin"><number>0</number></property>
+         <property name="topMargin"><number>0</number></property>
+         <property name="rightMargin"><number>0</number></property>
+         <property name="bottomMargin"><number>0</number></property>
+         <property name="spacing"><number>4</number></property>
+        </layout>
+       </widget>
+      </item>
+
+      <!-- 우측 스트레치 -->
+      <item>
+       <spacer name="toolbar_stretch">
+        <property name="orientation"><enum>Qt::Horizontal</enum></property>
+        <property name="sizeHint" stdset="0">
+         <size><width>40</width><height>20</height></size>
+        </property>
+       </spacer>
+      </item>
+
+     </layout>
+    </widget>
+   </item>
+
+   <!-- 탭 위젯 (페이지는 Python에서 동적 추가) -->
+   <item>
+    <widget class="QTabWidget" name="tabs">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Expanding" vsizetype="Expanding"/>
+     </property>
+     <property name="documentMode"><bool>true</bool></property>
+    </widget>
+   </item>
+
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

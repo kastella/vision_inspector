@@ -12,18 +12,19 @@ app/ui/pages/trigger_page.py
 from __future__ import annotations
 import uuid
 from dataclasses import asdict
+from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal, QMimeData
-from PySide6.QtGui import QDrag, QColor
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QWidget, QHBoxLayout, QVBoxLayout, QFormLayout, QGridLayout,
-    QLabel, QLineEdit, QPushButton, QListWidget, QListWidgetItem,
-    QComboBox, QSpinBox, QDoubleSpinBox, QCheckBox,
-    QFrame, QSplitter, QStackedWidget, QMessageBox,
-    QAbstractItemView, QGroupBox, QScrollArea, QSizePolicy,
+    QWidget, QHBoxLayout, QGridLayout,
+    QLabel, QPushButton, QListWidget, QListWidgetItem,
+    QMessageBox, QAbstractItemView,
 )
 
 from app.core.recipe import TriggerItem
+from app.ui._ui_loader import load_ui
+
+_UI_PATH = Path(__file__).parent / "trigger_page.ui"
 
 # ─────────────────────────────────────────────
 # 상수
@@ -151,178 +152,45 @@ class TriggerPage(QWidget):
 
     # ── UI 구성 ───────────────────────────────
     def _build_ui(self):
-        root = QHBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-
-        splitter = QSplitter(Qt.Horizontal)
-        splitter.addWidget(self._build_left())
-        splitter.addWidget(self._build_right())
-        splitter.setSizes([260, 940])
-        root.addWidget(splitter)
-
-    # ── 왼쪽: 순서 변경 가능한 목록 ──────────
-    def _build_left(self) -> QWidget:
-        w = QWidget()
-        w.setMaximumWidth(280)
-        lay = QVBoxLayout(w)
-        lay.setContentsMargins(12, 12, 8, 12)
-        lay.setSpacing(6)
-
-        hdr = QLabel("트리거 목록")
-        hdr.setStyleSheet("font-size:13px; font-weight:600; color:#c9d1d9;")
-        lay.addWidget(hdr)
-
-        hint = QLabel("↕ 드래그로 실행 순서 변경")
-        hint.setStyleSheet("font-size:11px; color:#666;")
-        lay.addWidget(hint)
-
-        self._list = _DragList()
+        load_ui(self, _UI_PATH, custom_widgets=[_DragList])
+        self.h_splitter.setSizes([260, 940])
+        self._build_dio_grid()
         self._list.currentRowChanged.connect(self._on_row_changed)
         self._list.order_changed.connect(self._on_list_reordered)
-        lay.addWidget(self._list, stretch=1)
-
-        btn_row = QHBoxLayout()
-        btn_add = QPushButton("+ 추가")
-        btn_add.clicked.connect(self._add_trigger)
-        btn_del = QPushButton("삭제")
-        btn_del.clicked.connect(self._delete_trigger)
-        btn_row.addWidget(btn_add)
-        btn_row.addWidget(btn_del)
-        lay.addLayout(btn_row)
-
-        return w
-
-    # ── 오른쪽: 상세 설정 ─────────────────────
-    def _build_right(self) -> QWidget:
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-
-        inner = QWidget()
-        lay = QVBoxLayout(inner)
-        lay.setContentsMargins(16, 16, 16, 16)
-        lay.setSpacing(12)
-
-        # 공통 설정
-        common = QGroupBox("공통 설정")
-        cf = QFormLayout(common)
-        cf.setSpacing(8)
-
-        self._edit_name    = QLineEdit()
-        self._chk_enabled  = QCheckBox("활성화")
-        self._chk_enabled.setChecked(True)
-        self._cmb_type     = QComboBox()
-        for label, _ in _TYPE_LABELS:
-            self._cmb_type.addItem(label)
-        self._edit_cameras = QLineEdit()
-        self._edit_cameras.setPlaceholderText("예: 0,2  (빈칸=전체 카메라)")
-
-        cf.addRow("이름:",        self._edit_name)
-        cf.addRow("",             self._chk_enabled)
-        cf.addRow("트리거 타입:", self._cmb_type)
-        cf.addRow("카메라 할당:", self._edit_cameras)
-        lay.addWidget(common)
-
-        # 타입별 스택
-        self._type_stack = QStackedWidget()
-        self._type_stack.addWidget(self._build_software_pane())  # 0
-        self._type_stack.addWidget(self._build_dio_pane())        # 1
-        self._type_stack.addWidget(self._build_dist_pane())       # 2
+        self.btn_add.clicked.connect(self._add_trigger)
+        self.btn_del.clicked.connect(self._delete_trigger)
         self._cmb_type.currentIndexChanged.connect(self._type_stack.setCurrentIndex)
-        lay.addWidget(self._type_stack)
-
-        lay.addStretch()
-
-        # 저장 확인 메시지 레이블
-        self._lbl_save_status = QLabel("")
-        self._lbl_save_status.setStyleSheet("font-size:11px; color:#4caf50;")
-        self._lbl_save_status.setWordWrap(True)
-        lay.addWidget(self._lbl_save_status)
-
-        # 저장 버튼
-        btn_row = QHBoxLayout()
-        btn_apply = QPushButton("저장")
-        btn_apply.setMinimumWidth(100)
-        btn_apply.clicked.connect(self._apply)
-        btn_row.addStretch()
-        btn_row.addWidget(btn_apply)
-        lay.addLayout(btn_row)
-
-        scroll.setWidget(inner)
-        return scroll
-
-    # ── 소프트웨어 패널 ────────────────────────
-    def _build_software_pane(self) -> QWidget:
-        g = QGroupBox("소프트웨어 트리거")
-        lay = QVBoxLayout(g)
-        lbl = QLabel(
-            "이 트리거는 UI의 '단일 검사' 버튼 또는\n"
-            "외부 소프트웨어 호출로 트리거됩니다.\n"
-            "별도 하드웨어 설정이 필요 없습니다."
-        )
-        lbl.setStyleSheet("color:#888; font-size:12px;")
-        lay.addWidget(lbl)
-        return g
-
-    # ── DIO 패널 ───────────────────────────────
-    def _build_dio_pane(self) -> QWidget:
-        outer = QWidget()
-        vlay  = QVBoxLayout(outer)
-        vlay.setContentsMargins(0, 0, 0, 0)
-        vlay.setSpacing(10)
-
-        # ── 통신 설정 ──────────────────────────
-        comm = QGroupBox("통신 설정")
-        f    = QFormLayout(comm)
-        f.setSpacing(8)
-
-        self._dio_protocol = QComboBox()
-        for lbl in _DIO_PROTO_LABELS:
-            self._dio_protocol.addItem(lbl)
-        self._dio_port = QLineEdit()
-        self._dio_port.setPlaceholderText(
-            "Advantech: PCI-1730U,BID#0  |  Modbus TCP: 192.168.1.10:502  |  RTU/시리얼: COM3"
-        )
         self._dio_protocol.currentIndexChanged.connect(self._on_dio_proto_changed)
-        self._dio_edge = QComboBox()
-        for lbl in _EDGE_LABELS:
-            self._dio_edge.addItem(lbl)
-        self._dio_debounce = QSpinBox()
-        self._dio_debounce.setRange(0, 10000)
-        self._dio_debounce.setSuffix(" ms")
-        self._dio_debounce.setValue(10)
+        self._dist_protocol.currentIndexChanged.connect(self._on_dist_proto_changed)
+        self.btn_apply.clicked.connect(self._apply)
 
-        f.addRow("프로토콜:",  self._dio_protocol)
-        f.addRow("포트/주소:", self._dio_port)
-        f.addRow("감지 엣지:", self._dio_edge)
-        f.addRow("디바운스:",  self._dio_debounce)
-        vlay.addWidget(comm)
-
-        # ── 접점 그리드 ────────────────────────
-        grid_grp = QGroupBox("접점 선택  (클릭: 미사용 → 사전조건 → 트리거 → 미사용)")
-        grid_vlay = QVBoxLayout(grid_grp)
-        grid_vlay.setSpacing(6)
+    # ── DIO 그리드 동적 요소 생성 ─────────────
+    def _build_dio_grid(self):
+        """32개 DIO 버튼·범례·요약 레이블을 .ui의 _gb_dio_grid 레이아웃에 삽입."""
+        grid_vlay = self._gb_dio_grid.layout()
 
         # 범례
-        legend = QHBoxLayout()
+        legend_w = QWidget()
+        legend = QHBoxLayout(legend_w)
+        legend.setContentsMargins(0, 0, 0, 0)
+
         def _leg(color: str, text: str) -> QLabel:
-            l = QLabel(f"  ■ {text}  ")
-            l.setStyleSheet(f"color:{color}; font-size:12px;")
-            return l
+            lbl = QLabel(f"  ■ {text}  ")
+            lbl.setStyleSheet(f"color:{color}; font-size:12px;")
+            return lbl
+
         legend.addWidget(_leg("#888888", "미사용"))
         legend.addWidget(_leg("#ffcc80", "사전조건"))
         legend.addWidget(_leg("#80ffaa", "트리거"))
         legend.addWidget(_leg("#99ccff", "실시간 ON (파란불)"))
         legend.addStretch()
-        grid_vlay.addLayout(legend)
+        grid_vlay.addWidget(legend_w)
 
         # 버튼 그리드
-        grid_w  = QWidget()
+        grid_w = QWidget()
         grid_lay = QGridLayout(grid_w)
         grid_lay.setSpacing(4)
         grid_lay.setContentsMargins(4, 4, 4, 4)
-
         self._dio_btns: list[QPushButton] = []
         for idx in range(_DIO_TOTAL):
             row = idx // _DIO_COLS
@@ -333,68 +201,20 @@ class TriggerPage(QWidget):
             btn.clicked.connect(lambda _, i=idx: self._on_dio_btn_clicked(i))
             self._dio_btns.append(btn)
             grid_lay.addWidget(btn, row, col)
-
-        self._btn_states = [_ST_NONE] * _DIO_TOTAL
         grid_vlay.addWidget(grid_w)
 
-        # 현재 선택 요약
+        # 요약 레이블
         self._lbl_dio_summary = QLabel("접점 미선택")
         self._lbl_dio_summary.setStyleSheet("font-size:11px; color:#aaa;")
         self._lbl_dio_summary.setWordWrap(True)
         grid_vlay.addWidget(self._lbl_dio_summary)
-        self._update_dio_grid()   # 레이블 생성 후 초기 상태 적용
+        self._update_dio_grid()
 
         # 초기화 버튼
         btn_clear = QPushButton("전체 초기화")
         btn_clear.setMaximumWidth(110)
         btn_clear.clicked.connect(self._clear_dio_grid)
         grid_vlay.addWidget(btn_clear, alignment=Qt.AlignRight)
-
-        vlay.addWidget(grid_grp)
-        return outer
-
-    # ── 거리 센서 패널 ─────────────────────────
-    def _build_dist_pane(self) -> QWidget:
-        g = QGroupBox("거리 센서 설정")
-        f = QFormLayout(g)
-        f.setSpacing(8)
-
-        self._dist_protocol = QComboBox()
-        for lbl in _DIST_PROTO_LABELS:
-            self._dist_protocol.addItem(lbl)
-        self._dist_protocol.currentIndexChanged.connect(self._on_dist_proto_changed)
-
-        self._dist_port = QLineEdit()
-        self._dist_port.setPlaceholderText("시리얼: COM4 / /dev/ttyUSB1   TCP: 192.168.1.20:9000")
-
-        self._dist_baud = QComboBox()
-        for b in ["9600", "19200", "38400", "57600", "115200"]:
-            self._dist_baud.addItem(b)
-        self._lbl_baud = QLabel("보드레이트:")
-
-        self._dist_threshold = QDoubleSpinBox()
-        self._dist_threshold.setRange(-99999, 99999)
-        self._dist_threshold.setDecimals(2)
-        self._dist_threshold.setSuffix(" mm")
-
-        self._dist_window = QDoubleSpinBox()
-        self._dist_window.setRange(0.01, 9999)
-        self._dist_window.setDecimals(2)
-        self._dist_window.setValue(5.0)
-        self._dist_window.setSuffix(" mm")
-        self._dist_window.setToolTip("threshold ± window 범위 안으로 들어오면 트리거")
-
-        self._dist_direction = QComboBox()
-        for lbl in _DIST_DIR_LABELS:
-            self._dist_direction.addItem(lbl)
-
-        f.addRow("통신 방식:",   self._dist_protocol)
-        f.addRow("포트/주소:",   self._dist_port)
-        f.addRow(self._lbl_baud, self._dist_baud)
-        f.addRow("임계 거리:",   self._dist_threshold)
-        f.addRow("허용 범위 ±:", self._dist_window)
-        f.addRow("진입 방향:",   self._dist_direction)
-        return g
 
     # ── DIO 그리드 조작 ────────────────────────
     def _on_dio_btn_clicked(self, idx: int):

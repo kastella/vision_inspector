@@ -17,6 +17,7 @@ import logging
 import numpy as np
 from app.core.inspection_result import CameraFrame, OcrItem
 from app.core.recipe import OcrConfig
+from app.inference import silence_fd as _silence_fd
 
 logger = logging.getLogger(__name__)
 
@@ -258,52 +259,63 @@ class OcrEngine:
     def load(self):
         if not self.config.enabled:
             return
-        import os
-        os.environ["PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK"] = "True"
         try:
             if self.config.engine == "paddleocr":
-                from paddleocr import PaddleOCR
+                import logging as _logging
+                # PaddleX / httpx Python logger 억제 (다운로드 progress, HTTP 로그)
+                for _n in ("paddleocr", "paddlex", "ppocr", "httpx", "httpcore",
+                           "_client", "hf_hub_download", "huggingface_hub"):
+                    _lg = _logging.getLogger(_n)
+                    _lg.setLevel(_logging.CRITICAL)
+                    _lg.propagate = False
+
                 from pathlib import Path as _Path
                 _model_base = _Path.home() / ".paddlex" / "official_models"
                 _det_dir = _model_base / "PP-OCRv5_server_det"
                 _rec_dir = _model_base / "en_PP-OCRv5_mobile_rec"
-                try:
-                    # PaddleOCR 3.x — 캐시 모델 직접 지정, 다운로드 없음
-                    # 모델명과 디렉토리를 동시에 지정해야 mismatch 에러 방지
-                    _kwargs: dict = dict(
-                        use_doc_orientation_classify=False,
-                        use_doc_unwarping=False,
-                        use_textline_orientation=False,
-                        text_det_thresh=0.3,
-                        text_det_box_thresh=0.4,
-                        text_det_unclip_ratio=1.6,
-                    )
-                    if _det_dir.exists():
-                        _kwargs["text_detection_model_name"] = "PP-OCRv5_server_det"
-                        _kwargs["text_detection_model_dir"]  = str(_det_dir)
-                    if _rec_dir.exists():
-                        _kwargs["text_recognition_model_name"] = "en_PP-OCRv5_mobile_rec"
-                        _kwargs["text_recognition_model_dir"]  = str(_rec_dir)
-                    self._ocr = PaddleOCR(**_kwargs)
-                except TypeError:
-                    # PaddleOCR 2.x 구버전 호환
-                    lang = getattr(self.config, "lang", "en") or "en"
-                    self._ocr = PaddleOCR(
-                        use_angle_cls=True, lang=lang,
-                        use_gpu=False, show_log=False,
-                    )
+
+                # import + 초기화 전체를 fd 억제 블록으로 감싼다.
+                # PaddleX는 print()로 직접 stdout에 ANSI 컬러 경로를 출력하므로
+                # Python logging 레벨 설정만으로는 부족하다.
+                with _silence_fd():
+                    from paddleocr import PaddleOCR
+                    try:
+                        # PaddleOCR 3.x — 캐시 모델 직접 지정, 다운로드 없음
+                        _kwargs: dict = dict(
+                            use_doc_orientation_classify=False,
+                            use_doc_unwarping=False,
+                            use_textline_orientation=False,
+                            text_det_thresh=0.3,
+                            text_det_box_thresh=0.4,
+                            text_det_unclip_ratio=1.6,
+                        )
+                        if _det_dir.exists():
+                            _kwargs["text_detection_model_name"] = "PP-OCRv5_server_det"
+                            _kwargs["text_detection_model_dir"]  = str(_det_dir)
+                        if _rec_dir.exists():
+                            _kwargs["text_recognition_model_name"] = "en_PP-OCRv5_mobile_rec"
+                            _kwargs["text_recognition_model_dir"]  = str(_rec_dir)
+                        self._ocr = PaddleOCR(**_kwargs)
+                    except TypeError:
+                        # PaddleOCR 2.x 구버전 호환
+                        lang = getattr(self.config, "lang", "en") or "en"
+                        self._ocr = PaddleOCR(
+                            use_angle_cls=True, lang=lang,
+                            use_gpu=False, show_log=False,
+                        )
 
             elif self.config.engine == "easyocr":
-                import easyocr
-                lang = getattr(self.config, "lang", "en") or "en"
-                # easyocr 언어 코드 매핑 — ko/korean: 캐시된 korean_g2 사용 (영문+숫자 포함)
-                lang_map = {"korean": ["ko", "en"], "en": ["ko", "en"], "ko": ["ko", "en"]}
-                readers = lang_map.get(lang, ["ko", "en"])
-                self._ocr = easyocr.Reader(
-                    readers,
-                    gpu=False,
-                    download_enabled=False,   # 다운로드 금지 — 캐시 모델만 사용
-                )
+                with _silence_fd():
+                    import easyocr
+                    lang = getattr(self.config, "lang", "en") or "en"
+                    # easyocr 언어 코드 매핑 — ko/korean: 캐시된 korean_g2 사용 (영문+숫자 포함)
+                    lang_map = {"korean": ["ko", "en"], "en": ["ko", "en"], "ko": ["ko", "en"]}
+                    readers = lang_map.get(lang, ["ko", "en"])
+                    self._ocr = easyocr.Reader(
+                        readers,
+                        gpu=False,
+                        download_enabled=False,   # 다운로드 금지 — 캐시 모델만 사용
+                    )
 
             elif self.config.engine == "qwen3vl":
                 self._backend = _Qwen3VLBackend(

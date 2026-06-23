@@ -7,7 +7,7 @@ Cognex 툴이든 OpenCV/YOLO든 판정 엔진에 전달하기 전에
 
 흐름:
   [Cognex 결과]  ──→  CognexAdapter.to_inspection_frame()  ──┐
-  [YOLO 결과]    ──→  YoloAdapter.to_inspection_frame()    ──┼──→ InspectionFrame ──→ JudgementEngine
+  [ONNX 결과]    ──→  OnnxAdapter.infer()                  ──┼──→ InspectionFrame ──→ JudgementEngine
   [OpenCV 측정]  ──→  MeasurementAdapter.to_spc_variables() ─┘
 """
 from __future__ import annotations

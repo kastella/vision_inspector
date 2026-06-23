@@ -177,7 +177,7 @@ class JudgementEngine:
         tool_map = {t.id: t for t in self.recipe.tools}
 
         # 추론 판정이 적용되지 않는 엔진 목록
-        _NON_INFERENCE = {"none", "ocr", "caliper", ""}
+        _NON_INFERENCE = {"none", "ocr", ""}
 
         for cf in frame.camera_frames:
             # 이 카메라에 속한 툴들 (클래스 판정 대상만)

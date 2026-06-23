@@ -32,13 +32,12 @@ class VehicleType:
     specs: dict = field(default_factory=dict)   # {spec_key: expected_value}
 
     # ── 카메라별 사용 플래그 (하드웨어는 CameraRepository 공유) ──
-    # [{camera_index, enabled, use_inference, use_measurement, use_ocr}]
+    # [{camera_index, enabled, use_inference, use_ocr}]
     camera_flags: list = field(default_factory=list)
 
     # ── 검사 툴 (구 Recipe.tools → list[InspectionTool as dict]) ────────
     tools:        list = field(default_factory=list)
-    # ── 측정 항목 (구 Recipe.measurements → list[MeasurementItem as dict])
-    measurements: list = field(default_factory=list)
+    measurements: list = field(default_factory=list)   # 하위 호환 — 실제로는 미사용
     # ── OCR 설정 (구 Recipe.ocr → OcrConfig as dict) ─────────────────
     ocr:          dict = field(default_factory=dict)
     # ── 판정 조건 (구 Recipe.judgement → JudgementConfig as dict) ───────
@@ -56,7 +55,7 @@ class VehicleType:
         """검사 파이프라인용 Recipe 객체 생성."""
         from app.core.recipe import (
             Recipe, CameraConfig, InspectionTool,
-            MeasurementItem, OcrConfig, JudgementConfig, TriggerItem,
+            OcrConfig, JudgementConfig, TriggerItem,
         )
         from app.camera.manager import CameraRepository
         from app.core.trigger_manager import TriggerRepository
@@ -78,19 +77,13 @@ class VehicleType:
                 offset_x=hw.offset_x,
                 offset_y=hw.offset_y,
                 trigger_mode=hw.trigger_mode,
-                focal_length_mm=hw.focal_length_mm,
-                sensor_width_mm=hw.sensor_width_mm,
-                working_distance_mm=hw.working_distance_mm,
-                px_per_mm=hw.px_per_mm,
                 enabled=flag.get("enabled", True),
                 use_inference=flag.get("use_inference", False),
-                use_measurement=flag.get("use_measurement", False),
                 use_ocr=flag.get("use_ocr", False),
             )
             cameras.append(cam)
 
         tools    = [InspectionTool(**t) for t in self.tools]
-        meas     = [MeasurementItem(**m) for m in self.measurements]
         ocr      = OcrConfig(**self.ocr) if self.ocr else OcrConfig()
         judge    = JudgementConfig(**self.judgement) if self.judgement else JudgementConfig()
         # 트리거는 전역 TriggerRepository에서 로드
@@ -99,17 +92,13 @@ class VehicleType:
             for t in TriggerRepository.instance().all
         ]
 
-        px_per_mm = [hw.px_per_mm for hw in hw_cams] or [1.0]
-
         return Recipe(
             name=self.id,
             description=self.description,
             cameras=cameras,
             tools=tools,
-            measurements=meas,
             ocr=ocr,
             judgement=judge,
-            px_per_mm=px_per_mm,
             triggers=triggers,
         )
 
@@ -122,13 +111,11 @@ class VehicleType:
                 "camera_index":    i,
                 "enabled":         c.enabled,
                 "use_inference":   c.use_inference,
-                "use_measurement": c.use_measurement,
                 "use_ocr":         c.use_ocr,
             }
             for i, c in enumerate(recipe.cameras)
         ]
         self.tools        = [asdict(t) for t in recipe.tools]
-        self.measurements = [asdict(m) for m in recipe.measurements]
         self.ocr          = asdict(recipe.ocr)
         self.judgement    = asdict(recipe.judgement)
         # 트리거는 TriggerRepository가 직접 관리 — 여기서 저장하지 않음
@@ -260,7 +247,6 @@ class VehicleTypeRepository:
                             "camera_index":    i,
                             "enabled":         c.get("enabled", True),
                             "use_inference":   c.get("use_inference", False),
-                            "use_measurement": c.get("use_measurement", False),
                             "use_ocr":         c.get("use_ocr", False),
                         })
                 vt = VehicleType(
@@ -311,7 +297,6 @@ def _migrate_old_cameras(raw_items: list[dict], cam_repo) -> None:
                     "camera_index":    i,
                     "enabled":         c.get("enabled", True),
                     "use_inference":   c.get("use_inference", False),
-                    "use_measurement": c.get("use_measurement", False),
                     "use_ocr":         c.get("use_ocr", False),
                 })
             item["camera_flags"] = flags
@@ -351,6 +336,15 @@ class VehicleContext(QObject):
         self._vin:          str  = ""
         self._specs:        dict = {}
         self._vehicle_type       = None   # VehicleType | None
+        # OCR 실패 시 다음차 커밋으로 조회하기 위한 fallback 값
+        self._fallback_commit: str = ""
+
+    @property
+    def fallback_commit(self) -> str:
+        return self._fallback_commit
+
+    def set_fallback_commit(self, commit: str):
+        self._fallback_commit = (commit or "").strip()
 
     # ── 싱글턴 접근 ──────────────────────────────
     @classmethod

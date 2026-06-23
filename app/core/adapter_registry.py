@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 # ─────────────────────────────────────────────
 # 백그라운드 로더 워커
 # ─────────────────────────────────────────────
-_NON_ADAPTER = {"none", "ocr", "caliper", ""}   # 어댑터가 필요 없는 엔진
+_NON_ADAPTER = {"none", "ocr", ""}   # 어댑터가 필요 없는 엔진
 
 
 class _LoadWorker(QObject):
@@ -44,13 +44,9 @@ class _LoadWorker(QObject):
         )
         current = 0
 
-        from app.camera.manager import CameraRepository
-        _cam_repo = CameraRepository.instance()
-
         try:
             for vt in self._vts:
                 vt_adapters: dict[str, BaseInferenceAdapter] = {}
-                px_mm_list: list[float] = [c.px_per_mm for c in _cam_repo.all]
 
                 for tool_dict in vt.tools:
                     try:
@@ -60,7 +56,7 @@ class _LoadWorker(QObject):
                         continue
 
                     if tool.engine in _NON_ADAPTER:
-                        continue   # OCR/caliper/none 은 어댑터 없음
+                        continue   # OCR/none 은 어댑터 없음
 
                     current += 1
                     self.progress.emit(
@@ -68,8 +64,7 @@ class _LoadWorker(QObject):
                         f"{tool.name or tool.id}  ({tool.engine})"
                     )
 
-                    cam_idx   = tool.camera_index
-                    cam_px_mm = px_mm_list[cam_idx] if cam_idx < len(px_mm_list) else 1.0
+                    cam_idx = tool.camera_index
 
                     inf_cfg = InferenceConfig(
                         engine=tool.engine,
@@ -79,15 +74,17 @@ class _LoadWorker(QObject):
                         device=tool.device,
                         roi=list(tool.roi),
                         ok_classes=list(tool.ok_classes),
-                        px_per_mm=cam_px_mm,
                     )
 
-                    adapter = create_adapter(inf_cfg, cam_idx)
-                    if adapter.load():
-                        vt_adapters[tool.id] = adapter
-                        logger.info(f"  ✓ [{vt.name}] {tool.id} ({tool.engine})")
-                    else:
-                        logger.warning(f"  ✗ [{vt.name}] {tool.id} 로드 실패")
+                    try:
+                        adapter = create_adapter(inf_cfg, cam_idx)
+                        if adapter.load():
+                            vt_adapters[tool.id] = adapter
+                            logger.info(f"  ✓ [{vt.name}] {tool.id} ({tool.engine})")
+                        else:
+                            logger.warning(f"  ✗ [{vt.name}] {tool.id} 로드 실패")
+                    except Exception as load_e:
+                        logger.warning(f"  ✗ [{vt.name}] {tool.id} 로드 예외: {load_e}")
 
                 all_adapters[vt.id] = vt_adapters
         finally:
@@ -134,8 +131,13 @@ class AdapterRegistry(QObject):
         모든 차종의 어댑터를 백그라운드 스레드로 로드한다.
         완료 시 load_complete 시그널 발생.
         """
-        if self._thread and self._thread.isRunning():
-            return
+        if self._thread is not None:
+            try:
+                if self._thread.isRunning():
+                    return
+            except RuntimeError:
+                pass   # C++ QThread 이미 삭제됨 — 무시하고 새 스레드 생성
+            self._thread = None
 
         self._worker = _LoadWorker(vehicle_types)
         self._thread = QThread()
@@ -177,9 +179,7 @@ class AdapterRegistry(QObject):
         for adapter in self._adapters.get(vt.id, {}).values():
             adapter.unload()
 
-        from app.camera.manager import CameraRepository
         vt_adapters: dict[str, BaseInferenceAdapter] = {}
-        px_mm_list: list[float] = [c.px_per_mm for c in CameraRepository.instance().all]
 
         for tool_dict in vt.tools:
             try:
@@ -188,9 +188,8 @@ class AdapterRegistry(QObject):
                 logger.warning(f"툴 파싱 오류 [{vt.name}]: {e}")
                 continue
 
-            cam_idx   = tool.camera_index
-            cam_px_mm = (px_mm_list[cam_idx]
-                         if cam_idx < len(px_mm_list) else 1.0)
+            if tool.engine in _NON_ADAPTER:
+                continue
 
             inf_cfg = InferenceConfig(
                 engine=tool.engine,
@@ -200,7 +199,6 @@ class AdapterRegistry(QObject):
                 device=tool.device,
                 roi=list(tool.roi),
                 ok_classes=list(tool.ok_classes),
-                px_per_mm=cam_px_mm,
             )
             adapter = create_adapter(inf_cfg, cam_idx)
             if adapter.load():

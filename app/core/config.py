@@ -59,6 +59,7 @@ def recipe_path(name: str) -> Path:
 # ─────────────────────────────────────────────
 import logging
 import sys
+from logging.handlers import TimedRotatingFileHandler
 
 
 def setup_logger(name: str, level: str = "INFO") -> logging.Logger:
@@ -72,8 +73,14 @@ def setup_logger(name: str, level: str = "INFO") -> logging.Logger:
         datefmt="%H:%M:%S",
     )
     sh = logging.StreamHandler(sys.stdout)
+    sh.setLevel(logging.WARNING)
     sh.setFormatter(fmt)
-    fh = logging.FileHandler(LOG_FILE, encoding="utf-8")
+    # 자정마다 새 파일 생성: logs/app.log → logs/app.log.2026-05-13
+    fh = TimedRotatingFileHandler(
+        LOG_FILE, when="midnight", interval=1,
+        backupCount=30, encoding="utf-8",
+    )
+    fh.suffix = "%Y-%m-%d"
     fh.setFormatter(fmt)
     logger.addHandler(sh)
     logger.addHandler(fh)
@@ -97,6 +104,26 @@ class SocketConfig:
 
 
 @dataclass
+class MesConfig:
+    host: str = "192.168.1.200"
+    port_control: int = 6050       # KeepAlive(VS98/99) + 서열(VS08/09) + VS17 이미지요청
+    port_data: int = 6051          # 판단결과(VS03/04) + 이미지(VS15/16, 응답 VS06)
+    enabled: bool = False
+    reconnect_interval_ms: int = 3000
+    ipc_push_port: int = 5557      # MES프로세스 → 메인프로세스
+    ipc_pull_port: int = 5558      # 메인프로세스 → MES프로세스
+    line_id: str = "LINE1"
+
+    # ── 서열 관리 ────────────────────────────────
+    csv_dir:         str = ""      # 빈값이면 OS기본 (Win: C:\VISION\STS\, macOS/Linux: ~/VISION/STS/)
+    queue_forward:   int = 200     # 현재 차량의 "다음차"를 미리 당겨올 개수
+    queue_backward:  int = 1000    # 검사 완료된 과거 차량 보관 개수
+    retention_count: int = 1000    # CSV 최대 보관 건수 (초과분 삭제)
+    retention_days:  int = 7       # CSV 보관 기간(일) — 둘 중 하나라도 걸리면 삭제
+    poll_interval_ms: int = 3000   # 서열 당기기 주기
+
+
+@dataclass
 class DatabaseConfig:
     path: str = str(DB_FILE)
     image_dir: str = str(IMAGES_DIR)
@@ -115,6 +142,7 @@ class PipelineConfig:
 class AppConfig:
     active_recipe: str = "default"
     socket:   SocketConfig   = field(default_factory=SocketConfig)
+    mes:      MesConfig      = field(default_factory=MesConfig)
     database: DatabaseConfig = field(default_factory=DatabaseConfig)
     pipeline: PipelineConfig = field(default_factory=PipelineConfig)
     language:  str = "ko"
@@ -129,6 +157,11 @@ class AppConfig:
         with open(path, "rb") as f:
             raw = tomllib.load(f)
         socket_cfg   = SocketConfig(**raw.get("socket", {}))
+        mes_raw      = raw.get("mes", {})
+        mes_cfg      = MesConfig(**{
+            k: v for k, v in mes_raw.items()
+            if k in MesConfig.__dataclass_fields__
+        })
         db_cfg       = DatabaseConfig(**raw.get("database", {}))
         pipe_raw     = raw.get("pipeline", {})
         pipeline_cfg = PipelineConfig(**{
@@ -138,6 +171,7 @@ class AppConfig:
         return cls(
             active_recipe=raw.get("active_recipe", "default"),
             socket=socket_cfg,
+            mes=mes_cfg,
             database=db_cfg,
             pipeline=pipeline_cfg,
             language=raw.get("language", "ko"),
@@ -149,6 +183,7 @@ class AppConfig:
         data = {
             "active_recipe": self.active_recipe,
             "socket":        asdict(self.socket),
+            "mes":           asdict(self.mes),
             "database":      asdict(self.database),
             "pipeline":      asdict(self.pipeline),
             "language":      self.language,

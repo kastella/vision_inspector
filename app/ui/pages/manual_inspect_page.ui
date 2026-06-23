@@ -1,0 +1,500 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>manual_inspect_form</class>
+ <widget class="QWidget" name="manual_inspect_form">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>1200</width><height>800</height></rect>
+  </property>
+  <layout class="QVBoxLayout" name="root_layout">
+   <property name="leftMargin"><number>0</number></property>
+   <property name="topMargin"><number>0</number></property>
+   <property name="rightMargin"><number>0</number></property>
+   <property name="bottomMargin"><number>0</number></property>
+   <property name="spacing"><number>0</number></property>
+
+   <item>
+    <widget class="QSplitter" name="h_splitter">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+
+     <!-- 왼쪽 패널 -->
+     <widget class="QWidget" name="_left_panel">
+      <property name="maximumSize">
+       <size><width>320</width><height>16777215</height></size>
+      </property>
+      <layout class="QVBoxLayout" name="left_layout">
+       <property name="leftMargin"><number>12</number></property>
+       <property name="topMargin"><number>12</number></property>
+       <property name="rightMargin"><number>12</number></property>
+       <property name="bottomMargin"><number>12</number></property>
+       <property name="spacing"><number>10</number></property>
+
+       <!-- 검사 설정 그룹 -->
+       <item>
+        <widget class="QGroupBox" name="grp_cfg">
+         <property name="title"><string>검사 설정</string></property>
+         <layout class="QVBoxLayout" name="cfg_layout">
+          <property name="spacing"><number>6</number></property>
+
+          <!-- 레시피 툴 선택 행 -->
+          <item>
+           <layout class="QHBoxLayout" name="tool_row">
+            <item>
+             <widget class="QLabel">
+              <property name="text"><string>레시피 툴:</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="_tool_combo">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Expanding" vsizetype="Fixed"/>
+              </property>
+              <item><property name="text"><string>(툴 선택 안 함)</string></property></item>
+             </widget>
+            </item>
+           </layout>
+          </item>
+
+          <!-- 엔진 선택 행 -->
+          <item>
+           <layout class="QHBoxLayout" name="engine_row">
+            <item>
+             <widget class="QLabel">
+              <property name="text"><string>검사 방식:</string></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QComboBox" name="_engine_combo">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Expanding" vsizetype="Fixed"/>
+              </property>
+              <item><property name="text"><string>딥러닝  (분류/검출)</string></property></item>
+              <item><property name="text"><string>바코드 인식</string></property></item>
+              <item><property name="text"><string>블롭 검출</string></property></item>
+              <item><property name="text"><string>패턴 매칭</string></property></item>
+             </widget>
+            </item>
+           </layout>
+          </item>
+
+          <!-- 엔진별 파라미터 스택 -->
+          <item>
+           <widget class="QStackedWidget" name="_param_stack">
+
+            <!-- 페이지 0: 딥러닝 -->
+            <widget class="QWidget" name="_dl_params">
+             <layout class="QFormLayout" name="dl_form">
+              <property name="leftMargin"><number>0</number></property>
+              <property name="topMargin"><number>4</number></property>
+              <property name="rightMargin"><number>0</number></property>
+              <property name="bottomMargin"><number>4</number></property>
+              <property name="horizontalSpacing"><number>5</number></property>
+              <property name="verticalSpacing"><number>5</number></property>
+
+              <item row="0" column="0">
+               <widget class="QLabel"><property name="text"><string>모델 파일:</string></property></widget>
+              </item>
+              <item row="0" column="1">
+               <widget class="QWidget" name="_dl_model_row">
+                <layout class="QHBoxLayout" name="dl_model_hbox">
+                 <property name="leftMargin"><number>0</number></property>
+                 <property name="topMargin"><number>0</number></property>
+                 <property name="rightMargin"><number>0</number></property>
+                 <property name="bottomMargin"><number>0</number></property>
+                 <item>
+                  <widget class="QLineEdit" name="_dl_model">
+                   <property name="placeholderText"><string>모델 파일 (.onnx / .pt)</string></property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QPushButton" name="btn_dl_model_browse">
+                   <property name="text"><string>찾기</string></property>
+                   <property name="fixedWidth"><number>46</number></property>
+                  </widget>
+                 </item>
+                </layout>
+               </widget>
+              </item>
+
+              <item row="1" column="0">
+               <widget class="QLabel"><property name="text"><string>디바이스:</string></property></widget>
+              </item>
+              <item row="1" column="1">
+               <widget class="QComboBox" name="_dl_device">
+                <item><property name="text"><string>auto</string></property></item>
+                <item><property name="text"><string>cpu</string></property></item>
+                <item><property name="text"><string>mps</string></property></item>
+                <item><property name="text"><string>cuda</string></property></item>
+               </widget>
+              </item>
+
+              <item row="2" column="0">
+               <widget class="QLabel"><property name="text"><string>신뢰도:</string></property></widget>
+              </item>
+              <item row="2" column="1">
+               <widget class="QDoubleSpinBox" name="_dl_conf">
+                <property name="minimum"><double>0.010000</double></property>
+                <property name="maximum"><double>1.000000</double></property>
+                <property name="singleStep"><double>0.050000</double></property>
+                <property name="value"><double>0.250000</double></property>
+               </widget>
+              </item>
+
+              <item row="3" column="0">
+               <widget class="QLabel"><property name="text"><string>OK 클래스:</string></property></widget>
+              </item>
+              <item row="3" column="1">
+               <widget class="QLineEdit" name="_dl_ok_cls">
+                <property name="placeholderText"><string>OK 클래스 (쉼표 구분, 비우면 모두 OK)</string></property>
+               </widget>
+              </item>
+             </layout>
+            </widget>
+
+            <!-- 페이지 1: 바코드 -->
+            <widget class="QWidget" name="_bc_params">
+             <layout class="QFormLayout" name="bc_form">
+              <property name="leftMargin"><number>0</number></property>
+              <property name="topMargin"><number>4</number></property>
+              <property name="rightMargin"><number>0</number></property>
+              <property name="bottomMargin"><number>4</number></property>
+              <property name="horizontalSpacing"><number>5</number></property>
+              <property name="verticalSpacing"><number>5</number></property>
+
+              <item row="0" column="0">
+               <widget class="QLabel"><property name="text"><string>허용 패턴:</string></property></widget>
+              </item>
+              <item row="0" column="1">
+               <widget class="QLineEdit" name="_bc_patterns">
+                <property name="placeholderText"><string>^KIA,\d{13}  (정규식, 비우면 모두 허용)</string></property>
+               </widget>
+              </item>
+
+              <item row="1" column="0">
+               <widget class="QLabel"><property name="text"><string/></property></widget>
+              </item>
+              <item row="1" column="1">
+               <widget class="QLabel" name="lbl_bc_hint">
+                <property name="text"><string>쉼표로 구분된 정규식 중 하나 매칭 시 OK</string></property>
+                <property name="styleSheet"><string>font-size:11px; color:#666;</string></property>
+               </widget>
+              </item>
+             </layout>
+            </widget>
+
+            <!-- 페이지 2: 블롭 -->
+            <widget class="QWidget" name="_blob_params">
+             <layout class="QFormLayout" name="blob_form">
+              <property name="leftMargin"><number>0</number></property>
+              <property name="topMargin"><number>4</number></property>
+              <property name="rightMargin"><number>0</number></property>
+              <property name="bottomMargin"><number>4</number></property>
+              <property name="horizontalSpacing"><number>5</number></property>
+              <property name="verticalSpacing"><number>5</number></property>
+
+              <item row="0" column="0">
+               <widget class="QLabel"><property name="text"><string>밝기 하한 (lo):</string></property></widget>
+              </item>
+              <item row="0" column="1">
+               <widget class="QSpinBox" name="_blob_lo">
+                <property name="maximum"><number>255</number></property>
+               </widget>
+              </item>
+
+              <item row="1" column="0">
+               <widget class="QLabel"><property name="text"><string>밝기 상한 (hi):</string></property></widget>
+              </item>
+              <item row="1" column="1">
+               <widget class="QSpinBox" name="_blob_hi">
+                <property name="maximum"><number>255</number></property>
+                <property name="value"><number>255</number></property>
+               </widget>
+              </item>
+
+              <item row="2" column="0">
+               <widget class="QLabel"><property name="text"><string>최소 픽셀 수:</string></property></widget>
+              </item>
+              <item row="2" column="1">
+               <widget class="QSpinBox" name="_blob_min">
+                <property name="maximum"><number>10000000</number></property>
+               </widget>
+              </item>
+
+              <item row="3" column="0">
+               <widget class="QLabel"><property name="text"><string>최대 픽셀 수:</string></property></widget>
+              </item>
+              <item row="3" column="1">
+               <widget class="QSpinBox" name="_blob_max">
+                <property name="maximum"><number>10000000</number></property>
+                <property name="value"><number>1000000</number></property>
+               </widget>
+              </item>
+
+              <item row="4" column="0">
+               <widget class="QLabel"><property name="text"><string>ROI:</string></property></widget>
+              </item>
+              <item row="4" column="1">
+               <widget class="QLineEdit" name="_blob_roi_edit">
+                <property name="placeholderText"><string>x1,y1,x2,y2  (비우면 전체 이미지)</string></property>
+               </widget>
+              </item>
+             </layout>
+            </widget>
+
+            <!-- 페이지 3: 패턴 매칭 -->
+            <widget class="QWidget" name="_pat_params">
+             <layout class="QFormLayout" name="pat_form">
+              <property name="leftMargin"><number>0</number></property>
+              <property name="topMargin"><number>4</number></property>
+              <property name="rightMargin"><number>0</number></property>
+              <property name="bottomMargin"><number>4</number></property>
+              <property name="horizontalSpacing"><number>5</number></property>
+              <property name="verticalSpacing"><number>5</number></property>
+
+              <item row="0" column="0">
+               <widget class="QLabel"><property name="text"><string>템플릿:</string></property></widget>
+              </item>
+              <item row="0" column="1">
+               <widget class="QWidget" name="_pat_template_row">
+                <layout class="QHBoxLayout" name="pat_template_hbox">
+                 <property name="leftMargin"><number>0</number></property>
+                 <property name="topMargin"><number>0</number></property>
+                 <property name="rightMargin"><number>0</number></property>
+                 <property name="bottomMargin"><number>0</number></property>
+                 <item>
+                  <widget class="QLineEdit" name="_pat_template">
+                   <property name="placeholderText"><string>템플릿 이미지 (.png / .jpg)</string></property>
+                  </widget>
+                 </item>
+                 <item>
+                  <widget class="QPushButton" name="btn_pat_template_browse">
+                   <property name="text"><string>찾기</string></property>
+                   <property name="fixedWidth"><number>46</number></property>
+                  </widget>
+                 </item>
+                </layout>
+               </widget>
+              </item>
+
+              <item row="1" column="0">
+               <widget class="QLabel"><property name="text"><string>일치 임계값:</string></property></widget>
+              </item>
+              <item row="1" column="1">
+               <widget class="QDoubleSpinBox" name="_pat_conf">
+                <property name="minimum"><double>0.010000</double></property>
+                <property name="maximum"><double>1.000000</double></property>
+                <property name="singleStep"><double>0.050000</double></property>
+                <property name="value"><double>0.800000</double></property>
+               </widget>
+              </item>
+
+              <item row="2" column="0">
+               <widget class="QLabel"><property name="text"><string>ROI:</string></property></widget>
+              </item>
+              <item row="2" column="1">
+               <widget class="QLineEdit" name="_pat_roi_edit">
+                <property name="placeholderText"><string>x1,y1,x2,y2  (비우면 전체 이미지)</string></property>
+               </widget>
+              </item>
+             </layout>
+            </widget>
+
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+
+       <!-- 이미지 목록 그룹 -->
+       <item stretch="1">
+        <widget class="QGroupBox" name="grp_list">
+         <property name="title"><string>이미지 목록</string></property>
+         <layout class="QVBoxLayout" name="list_layout">
+          <property name="spacing"><number>6</number></property>
+
+          <item>
+           <layout class="QHBoxLayout" name="folder_row">
+            <item>
+             <widget class="QLineEdit" name="_folder_edit">
+              <property name="placeholderText"><string>폴더 경로</string></property>
+              <property name="readOnly"><bool>true</bool></property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QPushButton" name="btn_folder">
+              <property name="text"><string>폴더 열기</string></property>
+              <property name="fixedWidth"><number>80</number></property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+
+          <item stretch="1">
+           <widget class="QListWidget" name="_img_list">
+            <property name="styleSheet">
+             <string>QListWidget{border:1px solid #333; border-radius:4px; background:#0d1117;}
+QListWidget::item{padding:5px 8px; font-size:12px; font-family:'Courier New';}
+QListWidget::item:selected{background:#1a2a4a; color:#aaa9fc;}</string>
+            </property>
+           </widget>
+          </item>
+
+          <item>
+           <widget class="QLabel" name="_summary_lbl">
+            <property name="text"><string>이미지 없음</string></property>
+            <property name="styleSheet"><string>color:#888; font-size:11px;</string></property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+
+       <!-- 선택 검사 버튼 -->
+       <item>
+        <widget class="QPushButton" name="_btn_run">
+         <property name="text"><string>▶  선택 검사</string></property>
+         <property name="fixedHeight"><number>38</number></property>
+         <property name="styleSheet">
+          <string>background:#2a5298; color:white; font-weight:bold; border-radius:6px;</string>
+         </property>
+        </widget>
+       </item>
+
+       <!-- 전체 검사 버튼 -->
+       <item>
+        <widget class="QPushButton" name="_btn_all">
+         <property name="text"><string>⏩  전체 검사</string></property>
+         <property name="fixedHeight"><number>34</number></property>
+         <property name="styleSheet">
+          <string>background:#1e4a2a; color:white; font-weight:bold; border-radius:6px;</string>
+         </property>
+        </widget>
+       </item>
+
+       <!-- Grad-CAM 버튼 -->
+       <item>
+        <widget class="QPushButton" name="_btn_gradcam">
+         <property name="text"><string>🔥  Grad-CAM 모드</string></property>
+         <property name="fixedHeight"><number>34</number></property>
+         <property name="checkable"><bool>true</bool></property>
+         <property name="styleSheet">
+          <string>QPushButton{background:#4a2a1a; color:#ff9966; font-weight:bold; border-radius:6px;}
+QPushButton:checked{background:#ff6b1a; color:#1a0f0a;}</string>
+         </property>
+         <property name="toolTip">
+          <string>토글 — 켜지면 선택한 이미지마다 자동으로 히트맵을 생성해 메인 뷰에 블렌딩</string>
+         </property>
+        </widget>
+       </item>
+
+       <!-- 크롭 ROI 버튼 -->
+       <item>
+        <widget class="QPushButton" name="_btn_crop_roi">
+         <property name="text"><string>📐  크롭 ROI 설정</string></property>
+         <property name="fixedHeight"><number>34</number></property>
+         <property name="checkable"><bool>true</bool></property>
+         <property name="styleSheet">
+          <string>QPushButton{background:#1a3a2a; color:#66ccaa; font-weight:bold; border-radius:6px;}
+QPushButton:checked{background:#1a7a4a; color:#ccffee;}</string>
+         </property>
+         <property name="toolTip">
+          <string>검출 후 활성화 — 드래그로 크롭 영역 지정.
+검출 박스 중심이 기준점(0,0)이 됩니다.</string>
+         </property>
+        </widget>
+       </item>
+
+       <!-- 크롭 오프셋 레이블 -->
+       <item>
+        <widget class="QLabel" name="_crop_offset_lbl">
+         <property name="text"><string/></property>
+         <property name="styleSheet"><string>color:#66ccaa; font-size:11px; padding:2px 4px;</string></property>
+         <property name="wordWrap"><bool>true</bool></property>
+        </widget>
+       </item>
+
+       <!-- 중단 버튼 -->
+       <item>
+        <widget class="QPushButton" name="_btn_abort">
+         <property name="text"><string>■  중단</string></property>
+         <property name="fixedHeight"><number>30</number></property>
+         <property name="enabled"><bool>false</bool></property>
+        </widget>
+       </item>
+
+       <!-- 진행 바 (숨김) -->
+       <item>
+        <widget class="QProgressBar" name="_busy_bar">
+         <property name="minimum"><number>0</number></property>
+         <property name="maximum"><number>0</number></property>
+         <property name="fixedHeight"><number>5</number></property>
+         <property name="textVisible"><bool>false</bool></property>
+         <property name="visible"><bool>false</bool></property>
+         <property name="styleSheet">
+          <string>QProgressBar{border:none; background:#161b22;}
+QProgressBar::chunk{background:#2a5298;}</string>
+         </property>
+        </widget>
+       </item>
+
+      </layout>
+     </widget>
+
+     <!-- 오른쪽 패널 -->
+     <widget class="QWidget" name="_right_panel">
+      <layout class="QVBoxLayout" name="right_layout">
+       <property name="leftMargin"><number>8</number></property>
+       <property name="topMargin"><number>8</number></property>
+       <property name="rightMargin"><number>8</number></property>
+       <property name="bottomMargin"><number>8</number></property>
+       <property name="spacing"><number>6</number></property>
+
+       <!-- 이미지 그룹 -->
+       <item>
+        <widget class="QGroupBox" name="img_grp">
+         <property name="title"><string>이미지</string></property>
+         <layout class="QVBoxLayout" name="img_layout">
+          <item>
+           <widget class="_ImageView" name="_img_view">
+            <property name="sizePolicy">
+             <sizepolicy hsizetype="Expanding" vsizetype="Expanding"/>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+
+       <!-- 추론 결과 그룹 -->
+       <item stretch="1">
+        <widget class="QGroupBox" name="res_grp">
+         <property name="title"><string>추론 결과</string></property>
+         <layout class="QVBoxLayout" name="res_layout">
+          <item>
+           <widget class="QTextEdit" name="_result_box">
+            <property name="readOnly"><bool>true</bool></property>
+            <property name="styleSheet">
+             <string>background:#0d1117; color:#c9d1d9; border:none;</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+
+      </layout>
+     </widget>
+
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>_ImageView</class>
+   <extends>QWidget</extends>
+   <header>app/ui/pages/manual_inspect_page</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

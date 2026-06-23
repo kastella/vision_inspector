@@ -50,6 +50,20 @@ class InspectionRepository:
         Base.metadata.create_all(engine)
         self._Session = sessionmaker(bind=engine)
 
+        # 레시피 판정 설정 — pipeline.initialize() 에서 주입
+        # None 이면 기본(NG만, 기본 파일명) 으로 동작한다.
+        self._judgement = None  # type: ignore
+
+    def configure_save(self, judgement) -> None:
+        """Pipeline 초기화 시 JudgementConfig 를 주입해 저장 동작을 구성한다."""
+        self._judgement = judgement
+        # 사용자 지정 save_dir 이 있으면 미리 생성
+        try:
+            if judgement and getattr(judgement, "save_dir", ""):
+                Path(judgement.save_dir).mkdir(parents=True, exist_ok=True)
+        except Exception as e:
+            logger.warning(f"결과 저장 경로 생성 실패: {e}")
+
     def save(self, frame: InspectionFrame):
         try:
             session: Session = self._Session()
@@ -59,9 +73,17 @@ class InspectionRepository:
             elif frame.all_ocr_items:
                 vehicle_id = frame.all_ocr_items[0].text
 
+            j = self._judgement
+            is_ng = frame.final_result == JudgeResult.NG
+            want_save = (
+                bool(frame.camera_frames) and (
+                    (is_ng and (j is None or getattr(j, "save_ng_image", True)))
+                    or (not is_ng and (j is not None and getattr(j, "save_ok_image", False)))
+                )
+            )
+
             image_path = ""
-            if (frame.final_result == JudgeResult.NG
-                    and frame.camera_frames):
+            if want_save:
                 image_path = self._save_image(frame)
 
             record = InspectionRecord(
@@ -94,15 +116,59 @@ class InspectionRepository:
     def _save_image(self, frame: InspectionFrame) -> str:
         import cv2
         try:
-            img_dir = Path(self.config.image_dir)
-            ts = frame.timestamp.strftime("%Y%m%d_%H%M%S")
-            fname = f"NG_{frame.sequence_no:06d}_{ts}.jpg"
+            j = self._judgement
+            # 저장 경로 결정
+            save_dir = ""
+            if j is not None:
+                save_dir = getattr(j, "save_dir", "") or ""
+            img_dir = Path(save_dir) if save_dir else Path(self.config.image_dir)
+            img_dir.mkdir(parents=True, exist_ok=True)
+
+            # 파일명 결정 — 템플릿이 설정돼 있으면 사용
+            from app.core.filename_template import render_filename
+            pattern = getattr(j, "filename_pattern", "") if j is not None else ""
+            option_keys = list(getattr(j, "option_keys", []) or []) if j is not None else []
+            if pattern:
+                fname = render_filename(pattern, frame, option_keys, ext="jpg")
+            else:
+                ts = frame.timestamp.strftime("%Y%m%d_%H%M%S")
+                prefix = "NG" if frame.final_result == JudgeResult.NG else "OK"
+                fname = f"{prefix}_{frame.sequence_no:06d}_{ts}.jpg"
             fpath = img_dir / fname
+
             # 첫 번째 카메라 결과 이미지 저장
+            saved = False
             for cf in frame.camera_frames:
                 if cf.result_image is not None:
                     cv2.imwrite(str(fpath), cf.result_image)
+                    saved = True
                     break
+            if not saved:
+                return ""
+
+            # ── 사이드카 JSON (이력조회 파일시스템 모드 지원) ──
+            try:
+                from app.core.filename_template import build_token_dict
+                tokens = build_token_dict(frame, option_keys)
+                sidecar = {
+                    "tokens": tokens,
+                    "recipe_name": frame.recipe_name,
+                    "sequence_no": frame.sequence_no,
+                    "timestamp": frame.timestamp.isoformat(),
+                    "final_result": frame.final_result.value,
+                    "ng_reasons": frame.ng_reasons,
+                    "vehicle_id": tokens.get("vehicle_id", ""),
+                    "options": tokens.get("options", ""),
+                    "total_ms": round(frame.total_ms, 1),
+                    "image": fname,
+                }
+                (fpath.with_suffix(".json")).write_text(
+                    json.dumps(sidecar, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+            except Exception as _e:
+                logger.warning(f"사이드카 JSON 저장 실패: {_e}")
+
             return str(fpath)
         except Exception as e:
             logger.error(f"이미지 저장 오류: {e}")

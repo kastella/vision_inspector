@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>auto_test_form</class>
+ <widget class="QWidget" name="auto_test_form">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>540</width><height>620</height></rect>
+  </property>
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <property name="spacing"><number>6</number></property>
+
+   <!-- 더미 차량 정보 -->
+   <item>
+    <widget class="QGroupBox" name="gb_data">
+     <property name="title"><string>더미 차량 정보</string></property>
+     <layout class="QGridLayout" name="grid_data">
+      <!-- 서열 선택 (CSV) -->
+      <item row="0" column="0">
+       <widget class="QLabel"><property name="text"><string>서열 선택:</string></property></widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="QComboBox" name="cb_sequence">
+        <property name="toolTip"><string>data/dummy_sequence.csv 에서 서열을 선택하면 아래 필드가 자동으로 채워집니다</string></property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel"><property name="text"><string>차번(body):</string></property></widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="QLineEdit" name="ed_body">
+        <property name="text"><string></string></property>
+       </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QLabel"><property name="text"><string>커밋(commit):</string></property></widget>
+      </item>
+      <item row="2" column="1">
+       <widget class="QLineEdit" name="ed_commit">
+        <property name="text"><string></string></property>
+       </widget>
+      </item>
+      <item row="3" column="0">
+       <widget class="QLabel"><property name="text"><string>옵션(219자):</string></property></widget>
+      </item>
+      <item row="3" column="1">
+       <widget class="QLineEdit" name="ed_options">
+        <property name="text"><string></string></property>
+        <property name="placeholderText"><string>VS08 옵션 219바이트 고정폭 문자열</string></property>
+       </widget>
+      </item>
+      <item row="4" column="0">
+       <widget class="QLabel"><property name="text"><string>내장색:</string></property></widget>
+      </item>
+      <item row="4" column="1">
+       <widget class="QComboBox" name="cb_int_color">
+        <item><property name="text"><string>WHITE</string></property></item>
+        <item><property name="text"><string>BLACK</string></property></item>
+        <item><property name="text"><string>SILVER</string></property></item>
+        <item><property name="text"><string>RED</string></property></item>
+       </widget>
+      </item>
+      <item row="5" column="0">
+       <widget class="QLabel"><property name="text"><string>외장색:</string></property></widget>
+      </item>
+      <item row="5" column="1">
+       <widget class="QComboBox" name="cb_ext_color">
+        <item><property name="text"><string>WHITE</string></property></item>
+        <item><property name="text"><string>BLACK</string></property></item>
+        <item><property name="text"><string>SILVER</string></property></item>
+        <item><property name="text"><string>RED</string></property></item>
+       </widget>
+      </item>
+      <item row="6" column="0">
+       <widget class="QLabel"><property name="text"><string>P코드:</string></property></widget>
+      </item>
+      <item row="6" column="1">
+       <widget class="QPlainTextEdit" name="te_p_codes">
+        <property name="plainText"><string></string></property>
+        <property name="placeholderText"><string>한 줄에 4자 코드 (예: p500)</string></property>
+        <property name="maximumHeight"><number>70</number></property>
+       </widget>
+      </item>
+      <item row="7" column="0">
+       <widget class="QLabel"><property name="text"><string>Q코드:</string></property></widget>
+      </item>
+      <item row="7" column="1">
+       <widget class="QPlainTextEdit" name="te_q_codes">
+        <property name="plainText"><string></string></property>
+        <property name="placeholderText"><string>한 줄에 4자 코드 (예: q000)</string></property>
+        <property name="maximumHeight"><number>70</number></property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+
+   <!-- 카메라별 참조 컬럼 (동적 생성 — 런타임에 채워짐) -->
+   <item>
+    <widget class="QGroupBox" name="gb_map">
+     <property name="title"><string>카메라별 참조 컬럼 (시뮬레이션 전용)</string></property>
+     <layout class="QGridLayout" name="grid_map">
+      <!-- 헤더 행 -->
+      <item row="0" column="0">
+       <widget class="QLabel"><property name="text"><string>카메라</string></property></widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="QLabel"><property name="text"><string>VS08 컬럼</string></property></widget>
+      </item>
+      <item row="0" column="2">
+       <widget class="QLabel"><property name="text"><string>인덱스</string></property></widget>
+      </item>
+      <!-- 동적 행은 Python 코드에서 추가 -->
+     </layout>
+    </widget>
+   </item>
+
+   <!-- 단계별 실행 -->
+   <item>
+    <widget class="QGroupBox" name="gb_steps">
+     <property name="title"><string>단계별 실행</string></property>
+     <layout class="QGridLayout" name="grid_steps">
+      <item row="0" column="0">
+       <widget class="QPushButton" name="btn_step1">
+        <property name="text"><string>① 트리거 발생</string></property>
+       </widget>
+      </item>
+      <item row="0" column="1">
+       <widget class="QPushButton" name="btn_step2">
+        <property name="text"><string>② 사양값 검색</string></property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QPushButton" name="btn_step3">
+        <property name="text"><string>③ 더미 차량 주입(VS08)</string></property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="QPushButton" name="btn_step4">
+        <property name="text"><string>④ 검사 실행</string></property>
+       </widget>
+      </item>
+      <item row="2" column="0">
+       <widget class="QPushButton" name="btn_step5">
+        <property name="text"><string>⑤ 결과 전송(VS03/VS15)</string></property>
+       </widget>
+      </item>
+      <item row="2" column="1">
+       <widget class="QPushButton" name="btn_step6">
+        <property name="text"><string>⑥ 트리거 대기 복귀</string></property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+
+   <!-- 전체 시나리오 / 로그 지우기 -->
+   <item>
+    <layout class="QHBoxLayout" name="scenario_row">
+     <item>
+      <widget class="QPushButton" name="btn_scenario">
+       <property name="text"><string>▶ 전체 시나리오 자동 실행</string></property>
+       <property name="styleSheet"><string>font-weight:bold; padding:8px;</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="btn_clear_log">
+       <property name="text"><string>로그 지우기</string></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+
+   <!-- 로그 -->
+   <item stretch="1">
+    <widget class="QPlainTextEdit" name="log">
+     <property name="readOnly"><bool>true</bool></property>
+    </widget>
+   </item>
+
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

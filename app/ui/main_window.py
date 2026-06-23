@@ -4,12 +4,18 @@ PySide6 메인 윈도우 — 차종 선택 + 파이프라인 제어
 """
 from __future__ import annotations
 import logging
+import threading
+from pathlib import Path
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QMainWindow, QWidget,
     QTabWidget, QStatusBar, QLabel,
-    QPushButton, QMessageBox,
+    QMessageBox,
 )
 from PySide6.QtCore import QThread, Signal
+
+from app.ui._ui_loader import load_ui
+
+_UI_PATH = Path(__file__).parent / "main_window.ui"
 
 from app.core.config import AppConfig
 from app.core.vehicle_type import VehicleType, VehicleTypeRepository
@@ -21,7 +27,7 @@ from app.socket.sender import SocketSender
 from app.ui.pages.inspection_page import InspectionPage
 from app.ui.pages.setup_page import SetupPage
 from app.ui.pages.history_page import HistoryPage
-from app.ui.pages.dl_page import DLPage
+from app.ui.pages.manual_inspect_page import ManualInspectPage
 
 logger = logging.getLogger(__name__)
 
@@ -97,9 +103,10 @@ class PipelineThread(QThread):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, config: AppConfig, parent=None):
+    def __init__(self, config: AppConfig, mes_launcher=None, parent=None):
         super().__init__(parent)
         self.config = config
+        self.mes_launcher = mes_launcher
 
         # 차종 저장소
         self._vt_repo = VehicleTypeRepository()
@@ -111,6 +118,8 @@ class MainWindow(QMainWindow):
         self.repository = InspectionRepository(config.database)
         self.sender     = SocketSender(config.socket)
         recipe          = self._active_vt.to_recipe()
+        # 저장소에 판정(저장 경로/파일명) 설정 주입
+        self.repository.configure_save(recipe.judgement)
         self.pipeline   = InspectionPipeline(
             recipe, self.repository, self.sender,
             active_vt_id=self._active_vt.id,
@@ -120,6 +129,12 @@ class MainWindow(QMainWindow):
 
         self._thread: PipelineThread | None = None
         self._emulator_dlg = None
+
+        # 서열 매니저와 주고받기 위한 현재 차량 커밋 캐시
+        # _mes_lock: on_mes_message(비UI 스레드) ↔ _on_frame_ready(UI 스레드) 보호
+        self._mes_lock = threading.Lock()
+        self._current_commit: str = ""
+        self._current_specs: dict = {}
 
         self._build_ui()
         self._connect_signals()
@@ -165,28 +180,33 @@ class MainWindow(QMainWindow):
 
         central = QWidget()
         self.setCentralWidget(central)
-        root = QVBoxLayout(central)
-        root.setSpacing(0)
-        root.setContentsMargins(0, 0, 0, 0)
+        load_ui(central, _UI_PATH, attr_target=self)
 
-        root.addWidget(self._build_toolbar())
+        # 카메라 인디케이터 도트 (동적)
+        self._cam_indicators: list[QLabel] = []
+        from app.camera.manager import CameraRepository
+        for hw in CameraRepository.instance().all:
+            dot = QLabel("●")
+            dot.setToolTip(f"{hw.label} (CAM{hw.index})")
+            dot.setStyleSheet("color: #888888; font-size: 18px;")
+            self._cam_container.layout().addWidget(dot)
+            self._cam_indicators.append(dot)
 
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
-
+        # 페이지 생성 및 탭 추가
         self.inspection_page = InspectionPage(self.pipeline)
         self.setup_page      = SetupPage(self._active_vt)
         self.history_page    = HistoryPage(self.repository)
-        self.dl_page         = DLPage()
-        self.dl_page.load_recipe(self._active_vt.to_recipe())
+        _initial_recipe = self._active_vt.to_recipe()
+        self.history_page.set_judgement(_initial_recipe.judgement)
+        self.manual_inspect_page = ManualInspectPage()
+        self.manual_inspect_page.load_recipe(_initial_recipe)
+        self.setup_page.attach_manual_panel(self.manual_inspect_page)
 
-        self.tabs.addTab(self.inspection_page, "  검사  ")
-        self.tabs.addTab(self.setup_page,      "  설정  ")
-        self.tabs.addTab(self.history_page,    "  이력 조회  ")
-        self.tabs.addTab(self.dl_page,         "  딥러닝  ")
+        self.tabs.addTab(self.inspection_page,      "  검사  ")
+        self.tabs.addTab(self.setup_page,           "  설정  ")
+        self.tabs.addTab(self.history_page,         "  이력 조회  ")
 
-        root.addWidget(self.tabs)
-
+        # 상태바 (Python 유지)
         self.status_bar = QStatusBar()
         self.setStatusBar(self.status_bar)
         self._lbl_status = QLabel("대기 중")
@@ -197,46 +217,6 @@ class MainWindow(QMainWindow):
         self.status_bar.addPermanentWidget(self._lbl_socket)
         self._update_socket_status()
 
-    def _build_toolbar(self) -> QWidget:
-        bar = QWidget()
-        bar.setFixedHeight(48)
-        bar.setObjectName("toolbar")
-        lay = QHBoxLayout(bar)
-        lay.setContentsMargins(12, 0, 12, 0)
-
-        self.btn_start   = QPushButton("▶  검사 시작")
-        self.btn_start.setFixedWidth(120)
-        self.btn_stop    = QPushButton("■  정지")
-        self.btn_stop.setFixedWidth(100)
-        self.btn_stop.setEnabled(False)
-        self.btn_trigger = QPushButton("▷  단일 검사")
-        self.btn_trigger.setFixedWidth(110)
-
-        self.btn_emulator = QPushButton("⚙  DIO 에뮬")
-        self.btn_emulator.setFixedWidth(100)
-        self.btn_emulator.setToolTip("DIO 접점 에뮬레이터 — 하드웨어 없이 채널 ON/OFF 시뮬레이션")
-        self.btn_emulator.setEnabled(False)
-
-        lay.addWidget(self.btn_start)
-        lay.addWidget(self.btn_stop)
-        lay.addWidget(self.btn_trigger)
-        lay.addWidget(self.btn_emulator)
-        lay.addSpacing(24)
-
-        # 카메라 접속 상태 인디케이터
-        lay.addWidget(QLabel("카메라:"))
-        self._cam_indicators: list[QLabel] = []
-        from app.camera.manager import CameraRepository
-        for hw in CameraRepository.instance().all:
-            dot = QLabel("●")
-            dot.setToolTip(f"{hw.label} (CAM{hw.index})")
-            dot.setStyleSheet("color: #888888; font-size: 18px;")
-            lay.addWidget(dot)
-            self._cam_indicators.append(dot)
-
-        lay.addStretch()
-        return bar
-
     # ─────────────────────────────────────────
     # 시그널 연결
     # ─────────────────────────────────────────
@@ -245,6 +225,9 @@ class MainWindow(QMainWindow):
         self.btn_stop.clicked.connect(self._on_stop)
         self.btn_trigger.clicked.connect(self._on_trigger)
         self.btn_emulator.clicked.connect(self._on_open_emulator)
+        self.btn_mes_monitor.clicked.connect(self._on_show_mes_window)
+        self.btn_auto_test.clicked.connect(self._on_open_auto_test)
+        self.btn_collect.toggled.connect(self._on_toggle_collect)
 
         self.pipeline.frame_ready.connect(self._on_frame_ready)
         self.pipeline.error.connect(self._on_error)
@@ -296,6 +279,17 @@ class MainWindow(QMainWindow):
             self._thread.stop()
             self._thread = None
         self.pipeline.shutdown()
+        # 검사중지 — 서열 매니저 메모리 상태 초기화
+        if self.mes_launcher:
+            try:
+                self.mes_launcher.reset_sequence_state()
+            except Exception as e:
+                logger.warning(f"서열 상태 초기화 실패: {e}")
+        with self._mes_lock:
+            self._current_commit = ""
+            self._current_specs = {}
+        from app.core.vehicle_type import VehicleContext
+        VehicleContext.instance().set_fallback_commit("")
         self._reset_cam_indicators()
         self.btn_start.setEnabled(True)
         self.btn_stop.setEnabled(False)
@@ -305,6 +299,29 @@ class MainWindow(QMainWindow):
         # DIO 라이브 상태 초기화
         if hasattr(self.setup_page, "_trigger_page"):
             self.setup_page._trigger_page.clear_live_states()
+
+    def _on_toggle_collect(self, checked: bool):
+        """크롭 수집 모드 ON/OFF — 파이프라인 플래그만 변경."""
+        self.pipeline.collect_crops = bool(checked)
+        self._lbl_status.setText(
+            "📦 크롭 수집 ON" if checked else "크롭 수집 OFF"
+        )
+
+    def _on_open_auto_test(self):
+        """자동검사 테스트 팝업 열기 (비모달)."""
+        from app.ui.dialogs.auto_test_dialog import AutoTestDialog
+        if getattr(self, "_auto_test_dlg", None) is None:
+            self._auto_test_dlg = AutoTestDialog(self, parent=self)
+            self._auto_test_dlg.finished.connect(
+                lambda: setattr(self, "_auto_test_dlg", None)
+            )
+        self._auto_test_dlg.show()
+        self._auto_test_dlg.raise_()
+        self._auto_test_dlg.activateWindow()
+
+    def _on_show_mes_window(self):
+        if self.mes_launcher:
+            self.mes_launcher.show_window()
 
     def _on_open_emulator(self):
         """DIO 접점 에뮬레이터 다이얼로그 열기."""
@@ -365,7 +382,8 @@ class MainWindow(QMainWindow):
 
         recipe = vt.to_recipe()
         self.setup_page.load_vehicle_type(vt)
-        self.dl_page.load_recipe(recipe)
+        self.manual_inspect_page.load_recipe(recipe)
+        self.history_page.set_judgement(recipe.judgement)
         self.inspection_page.reload_cameras(recipe.cameras)
 
         if self._thread and self._thread.isRunning():
@@ -384,7 +402,13 @@ class MainWindow(QMainWindow):
         self.pipeline.recipe = recipe
         self.pipeline.active_vt_id = vt.id
         self.inspection_page.reload_cameras(recipe.cameras)
-        self.dl_page.load_recipe(recipe)
+        self.manual_inspect_page.load_recipe(recipe)
+        self.history_page.set_judgement(recipe.judgement)
+        # 실행 중 파이프라인이라면 저장소에도 반영
+        try:
+            self.repository.configure_save(recipe.judgement)
+        except Exception:
+            pass
         # 어댑터 재로드 (설정이 바뀌었으므로)
         AdapterRegistry.instance().reload_vehicle_type(vt)
 
@@ -395,9 +419,20 @@ class MainWindow(QMainWindow):
         self._lbl_status.setText(f"VIN: {vin}")
         logger.info(f"차대번호 감지: {vin}")
         self.setup_page.select_by_vin(vin)
+        if not self.mes_launcher:
+            return
+        # 4자리 숫자면 커밋으로 조회 (OCR 실패 시 fallback_commit 포함),
+        # 아니면 차대번호로 조회. CSV 미히트 시 window.py 가 MES에 VS09 요청.
+        try:
+            if vin.isdigit() and len(vin) == 4:
+                self.mes_launcher.lookup_sequence(commit=vin)
+            else:
+                self.mes_launcher.lookup_sequence(body_number=vin)
+        except Exception as e:
+            logger.warning(f"서열 조회 실패: {e}")
 
     def _on_specs_ready(self, specs: dict):
-        logger.info(f"사양 로드: {specs}")
+        pass
 
     # ─────────────────────────────────────────
     # 프레임 / 오류
@@ -407,6 +442,111 @@ class MainWindow(QMainWindow):
         self._lbl_fps.setText(
             f"{frame.total_ms:.0f}ms/장  |  {frame.final_result.value}"
         )
+        # 결과 표출 + 전송
+        status = "OK" if frame.final_result.value == "OK" else "NG"
+        with self._mes_lock:
+            current_commit = self._current_commit
+            current_specs  = dict(self._current_specs)
+        body_number = str(current_specs.get("body_number", "")) if current_specs else ""
+        vision_code = getattr(self.config.mes, "vision_code", "V01") if self.mes_launcher else "V01"
+
+        if self.mes_launcher:
+            # VS03 판정결과 전송
+            try:
+                from datetime import datetime as _dt
+                ts = _dt.now().strftime("%Y%m%d%H%M%S")
+                self.mes_launcher.send_vs03(
+                    body_number=body_number,
+                    judgement=status,
+                    vision_code=vision_code,
+                    timestamp=ts,
+                )
+                logger.info(f"판정 전송: {body_number}  {status}")
+            except Exception as e:
+                logger.warning(f"VS03 전송 실패: {e}")
+
+            # VS15 검사 이미지 전송 (첫 카메라 결과 이미지)
+            try:
+                import cv2 as _cv2
+                img_bytes = b""
+                if frame.camera_frames:
+                    ri = frame.camera_frames[0].result_image
+                    if ri is not None:
+                        ok, buf = _cv2.imencode(".jpg", ri)
+                        if ok:
+                            img_bytes = bytes(buf)
+                if img_bytes:
+                    fname = f"{body_number or 'UNKNOWN'}_{status}.jpg"
+                    self.mes_launcher.send_vs15(
+                        filename=fname,
+                        vision_code=vision_code,
+                        item_code="01",
+                        ok_ng=status,
+                        body_number=body_number,
+                        image_data=img_bytes,
+                    )
+            except Exception as e:
+                logger.warning(f"VS15 전송 실패: {e}")
+
+            # 검사 완료 반영 (서열 CSV에 상태/타임스탬프 갱신)
+            if current_commit:
+                try:
+                    self.mes_launcher.mark_inspected(current_commit, status)
+                except Exception as e:
+                    logger.warning(f"검사완료 반영 실패: {e}")
+                try:
+                    nc = f"{int(current_commit) + 1:04d}"
+                    from app.core.vehicle_type import VehicleContext
+                    VehicleContext.instance().set_fallback_commit(nc)
+                except (ValueError, TypeError):
+                    pass
+
+    # ─────────────────────────────────────────
+    # MES 프로세스 ↔ 메인 IPC 수신
+    # ─────────────────────────────────────────
+    def on_mes_message(self, data: dict):
+        """MesLauncher → MainWindow: 별도 스레드에서 호출될 수 있으므로
+        상태만 변경하고 UI 직접 조작은 하지 않는다."""
+        t = data.get("type", "")
+        if t == "VS08":
+            # 새 차량 정보 수신 → 커밋 캐시 및 차종 사양 주입
+            row = data.get("row") or data
+            commit = str(row.get("commit", "")).strip()
+            specs = {
+                "body_number": row.get("body_number", ""),
+                "commit":      commit,
+                "options":     row.get("options", ""),
+                "int_color":   row.get("int_color", ""),
+                "ext_color":   row.get("ext_color", ""),
+                "p_codes":     row.get("p_codes", []),
+                "q_codes":     row.get("q_codes", []),
+            }
+            with self._mes_lock:
+                if commit:
+                    self._current_commit = commit
+                self._current_specs = specs
+            from app.core.vehicle_type import VehicleContext
+            VehicleContext.instance().set_specs(specs)
+
+        elif t == "SEQ_LOOKUP_RESULT":
+            if data.get("found"):
+                row = data.get("row", {})
+                commit = str(row.get("commit", "")).strip()
+                with self._mes_lock:
+                    if commit:
+                        self._current_commit = commit
+                    self._current_specs = row
+                from app.core.vehicle_type import VehicleContext
+                VehicleContext.instance().set_specs(row)
+            else:
+                # CSV에 없으면 MES에 현재차 요청 (body→commit 모르면 스킵)
+                q = data.get("query", {})
+                commit = q.get("commit", "")
+                if commit and self.mes_launcher:
+                    self.mes_launcher.request_vs09(commit, "0")
+
+        elif t == "CLEAR":
+            pass
 
     def _on_error(self, msg: str):
         self._lbl_status.setText(f"오류: {msg}")

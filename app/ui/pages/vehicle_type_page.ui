@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>vehicle_type_form</class>
+ <widget class="QWidget" name="vehicle_type_form">
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>800</width><height>600</height></rect>
+  </property>
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <property name="leftMargin"><number>0</number></property>
+   <property name="topMargin"><number>0</number></property>
+   <property name="rightMargin"><number>0</number></property>
+   <property name="bottomMargin"><number>0</number></property>
+   <item>
+    <widget class="QSplitter" name="splitter">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+
+     <!-- 왼쪽: 차종 목록 -->
+     <widget class="QWidget" name="left_panel">
+      <layout class="QVBoxLayout" name="left_layout">
+       <property name="leftMargin"><number>8</number></property>
+       <property name="topMargin"><number>8</number></property>
+       <property name="rightMargin"><number>4</number></property>
+       <property name="bottomMargin"><number>8</number></property>
+       <item>
+        <widget class="QLabel" name="lbl_list_title">
+         <property name="text"><string>차종 목록</string></property>
+         <property name="styleSheet"><string>font-weight:600;</string></property>
+        </widget>
+       </item>
+       <item>
+        <widget class="QListWidget" name="_list"/>
+       </item>
+       <item>
+        <layout class="QHBoxLayout" name="list_btn_row">
+         <item>
+          <widget class="QPushButton" name="btn_add">
+           <property name="text"><string>+ 추가</string></property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btn_del">
+           <property name="text"><string>삭제</string></property>
+          </widget>
+         </item>
+        </layout>
+       </item>
+      </layout>
+     </widget>
+
+     <!-- 오른쪽: 상세 편집 -->
+     <widget class="QScrollArea" name="right_scroll">
+      <property name="widgetResizable"><bool>true</bool></property>
+      <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+      <widget class="QWidget" name="right_contents">
+       <layout class="QVBoxLayout" name="right_layout">
+        <property name="leftMargin"><number>12</number></property>
+        <property name="topMargin"><number>12</number></property>
+        <property name="rightMargin"><number>12</number></property>
+        <property name="bottomMargin"><number>12</number></property>
+
+        <!-- 기본 정보 폼 -->
+        <item>
+         <widget class="QFrame" name="info_frame">
+          <property name="frameShape"><enum>QFrame::StyledPanel</enum></property>
+          <layout class="QFormLayout" name="info_form">
+           <property name="leftMargin"><number>12</number></property>
+           <property name="topMargin"><number>12</number></property>
+           <property name="rightMargin"><number>12</number></property>
+           <property name="bottomMargin"><number>12</number></property>
+           <item row="0" column="0">
+            <widget class="QLabel"><property name="text"><string>차종 이름:</string></property></widget>
+           </item>
+           <item row="0" column="1">
+            <widget class="QLineEdit" name="_edit_name"/>
+           </item>
+           <item row="1" column="0">
+            <widget class="QLabel"><property name="text"><string>VIN 접두사:</string></property></widget>
+           </item>
+           <item row="1" column="1">
+            <widget class="QLineEdit" name="_edit_vin_prefix">
+             <property name="placeholderText"><string>예: KNA (쉼표 구분 복수 가능)</string></property>
+            </widget>
+           </item>
+           <item row="2" column="0">
+            <widget class="QLabel"><property name="text"><string>설명:</string></property></widget>
+           </item>
+           <item row="2" column="1">
+            <widget class="QLineEdit" name="_edit_desc"/>
+           </item>
+          </layout>
+         </widget>
+        </item>
+
+        <!-- 사양 테이블 -->
+        <item>
+         <widget class="QLabel" name="lbl_specs">
+          <property name="text"><string>차종 사양</string></property>
+          <property name="styleSheet"><string>font-weight:600; margin-top:8px;</string></property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QTableWidget" name="_specs_table">
+          <property name="columnCount"><number>2</number></property>
+          <property name="rowCount"><number>0</number></property>
+          <attribute name="horizontalHeaderStretchLastSection"><bool>true</bool></attribute>
+          <column><property name="text"><string>키</string></property></column>
+          <column><property name="text"><string>값</string></property></column>
+         </widget>
+        </item>
+
+        <!-- 사양 추가/삭제 버튼 -->
+        <item>
+         <layout class="QHBoxLayout" name="spec_btn_row">
+          <item>
+           <widget class="QPushButton" name="btn_spec_add">
+            <property name="text"><string>+ 행 추가</string></property>
+           </widget>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btn_spec_del">
+            <property name="text"><string>행 삭제</string></property>
+           </widget>
+          </item>
+          <item>
+           <spacer>
+            <property name="orientation"><enum>Qt::Horizontal</enum></property>
+            <property name="sizeHint" stdset="0">
+             <size><width>40</width><height>20</height></size>
+            </property>
+           </spacer>
+          </item>
+         </layout>
+        </item>
+
+        <!-- 저장/검사 버튼 행 -->
+        <item>
+         <layout class="QHBoxLayout" name="action_btn_row">
+          <item>
+           <widget class="QPushButton" name="_btn_inspect">
+            <property name="text"><string>이 차종으로 검사 전환</string></property>
+           </widget>
+          </item>
+          <item>
+           <spacer>
+            <property name="orientation"><enum>Qt::Horizontal</enum></property>
+            <property name="sizeHint" stdset="0">
+             <size><width>40</width><height>20</height></size>
+            </property>
+           </spacer>
+          </item>
+          <item>
+           <widget class="QPushButton" name="btn_save">
+            <property name="text"><string>저장</string></property>
+            <property name="styleSheet"><string>background:#2a3a7a; color:#aaa9fc; font-weight:500; padding:6px 20px;</string></property>
+           </widget>
+          </item>
+         </layout>
+        </item>
+
+        <item>
+         <spacer>
+          <property name="orientation"><enum>Qt::Vertical</enum></property>
+          <property name="sizeHint" stdset="0">
+           <size><width>20</width><height>40</height></size>
+          </property>
+         </spacer>
+        </item>
+
+       </layout>
+      </widget>
+     </widget>
+
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>
