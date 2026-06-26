@@ -191,9 +191,6 @@ class JudgementEngine:
         from app.core.vehicle_type import VehicleContext
         ctx = VehicleContext.instance()
 
-        # tool_id → InspectionTool 매핑
-        tool_map = {t.id: t for t in self.recipe.tools}
-
         # 추론 판정이 적용되지 않는 엔진 목록
         _NON_INFERENCE = {"none", "ocr", ""}
 

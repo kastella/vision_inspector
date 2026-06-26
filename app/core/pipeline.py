@@ -30,6 +30,14 @@ from app.core.adapter_registry import AdapterRegistry
 
 logger = logging.getLogger(__name__)
 
+# 카메라 미연결·취득 실패 시 검사를 계속 진행하기 위한 더미 이미지 크기 (H, W, C)
+_DUMMY_IMAGE_SHAPE = (480, 640, 3)
+
+
+def _dummy_image() -> np.ndarray:
+    """검은색 더미 프레임을 생성한다."""
+    return np.zeros(_DUMMY_IMAGE_SHAPE, dtype=np.uint8)
+
 
 class InspectionPipeline(QObject):
     """
@@ -218,17 +226,16 @@ class InspectionPipeline(QObject):
 
         try:
             if self._cam_manager is None:
-                images = [np.zeros((480, 640, 3), dtype=np.uint8)
-                          for _ in self.recipe.cameras]
+                images = [_dummy_image() for _ in self.recipe.cameras]
                 cam_status = [False] * len(self.recipe.cameras)
             else:
                 images = self._cam_manager.grab_all()
                 cam_status = self._cam_manager.connection_status()
 
             # 이미지가 None인 카메라는 더미 이미지로 대체 (검사 진행 보장)
-            for _ci in range(len(images)):
-                if images[_ci] is None:
-                    images[_ci] = np.zeros((480, 640, 3), dtype=np.uint8)
+            for ci, img in enumerate(images):
+                if img is None:
+                    images[ci] = _dummy_image()
             for ci, img in enumerate(images):
                 if ci >= len(self.recipe.cameras):
                     break

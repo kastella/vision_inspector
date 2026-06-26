@@ -43,8 +43,7 @@ class PipelineThread(QThread):
         self._trigger_mgr = None
 
     def run(self):
-        from app.core.trigger_manager import TriggerManager
-        from app.core.trigger_manager import TriggerRepository
+        from app.core.trigger_manager import TriggerManager, TriggerRepository
         from app.core.recipe import TriggerItem
         self._running = True
 

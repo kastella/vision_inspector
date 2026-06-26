@@ -62,8 +62,7 @@ _check_dependencies()
 
 from PySide6.QtWidgets import QApplication
 from app.ui.main_window import MainWindow
-from app.core.config import AppConfig
-from app.core.config import setup_logger
+from app.core.config import AppConfig, setup_logger
 
 logger = setup_logger(__name__)
 

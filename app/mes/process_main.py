@@ -27,8 +27,7 @@ def run(mes_config_dict: dict | None = None, watchdog: dict | None = None):
 
     from PySide6.QtWidgets import QApplication
 
-    from app.core.config import AppConfig, MesConfig
-    from app.core.config import setup_logger
+    from app.core.config import AppConfig, MesConfig, setup_logger
     from app.mes.window import MesWindow
 
     setup_logger("mes", "INFO")
