@@ -154,5 +154,4 @@ class Recipe:
     ocr: OcrConfig = field(default_factory=OcrConfig)
     judgement: JudgementConfig = field(default_factory=JudgementConfig)
     triggers: list = field(default_factory=list)         # list[TriggerItem]
-
-    pass  # I/O는 VehicleTypeRepository 에서 처리
+    # I/O는 VehicleTypeRepository(vehicle_type.py) 에서 처리한다

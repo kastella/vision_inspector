@@ -23,8 +23,11 @@ _vehicle_db_cache: dict[str, tuple[float, dict]] = {}
 
 
 def _read_vehicle_db(path: Path) -> dict:
-    """vehicle_db.json 을 읽어 {id: data} 로 인덱싱한다. mtime 기반 캐시."""
-    if not path.exists():
+    """vehicle_db.json 을 읽어 {id: data} 로 인덱싱한다. mtime 기반 캐시.
+
+    경로가 빈 문자열이거나 디렉터리이면(설정 미입력 등) 조용히 빈 dict 를 반환한다.
+    """
+    if not path.is_file():   # 존재하지 않거나 파일이 아니면(예: 빈 경로 → '.') 비교 스킵
         return {}
     mtime = path.stat().st_mtime
     key = str(path)
@@ -50,16 +53,16 @@ class JudgementEngine:
       4. 카메라별 부분 결과 종합
     """
 
-    def __init__(self, recipe: Recipe):
+    def __init__(self, recipe: Recipe) -> None:
         self.recipe = recipe
         self._vehicle_db: dict = {}
         self._load_vehicle_db()
 
-    def _load_vehicle_db(self):
+    def _load_vehicle_db(self) -> None:
         path = Path(self.recipe.judgement.vehicle_db_path)
         self._vehicle_db = _read_vehicle_db(path)
 
-    def reload_vehicle_db(self):
+    def reload_vehicle_db(self) -> None:
         # 캐시를 무효화해 다음 로드에서 강제로 디스크를 다시 읽는다.
         _vehicle_db_cache.pop(str(Path(self.recipe.judgement.vehicle_db_path)), None)
         self._vehicle_db = {}
@@ -106,7 +109,7 @@ class JudgementEngine:
     # ─────────────────────────────────────────
     # 1. SPC 공차 체크
     # ─────────────────────────────────────────
-    def _check_spc(self, frame: InspectionFrame):
+    def _check_spc(self, frame: InspectionFrame) -> None:
         """
         all_spc_variables 의 모든 SpcVariable을 공차와 비교.
         Cognex 캘리퍼 결과든 OpenCV 결과든 동일하게 처리.
@@ -123,7 +126,7 @@ class JudgementEngine:
     # ─────────────────────────────────────────
     # 2. 필수 부품 누락 검사
     # ─────────────────────────────────────────
-    def _check_missing(self, frame: InspectionFrame):
+    def _check_missing(self, frame: InspectionFrame) -> None:
         required = self.recipe.judgement.required_classes
         if not required:
             return
@@ -135,7 +138,7 @@ class JudgementEngine:
     # ─────────────────────────────────────────
     # 3. OCR → 차량 DB 비교
     # ─────────────────────────────────────────
-    def _check_vehicle_db(self, frame: InspectionFrame):
+    def _check_vehicle_db(self, frame: InspectionFrame) -> None:
         if not self.recipe.ocr.compare_vehicle_db:
             return
         if not self._vehicle_db:  # DB 파일이 없거나 비어있으면 비교 스킵
@@ -159,7 +162,7 @@ class JudgementEngine:
 
     def _validate_against_vehicle(
         self, frame: InspectionFrame, vehicle: dict
-    ):
+    ) -> None:
         """
         차량 데이터에 측정 기준값이 있으면 SPC 변수를 재검증.
         vehicle_db에 "measurements": {"M1": 48.0, ...} 가 있을 때 활용.
@@ -181,7 +184,7 @@ class JudgementEngine:
     # ─────────────────────────────────────────
     # 4. 차종 사양 클래스 / OK 클래스 판정
     # ─────────────────────────────────────────
-    def _check_class_judgement(self, frame: InspectionFrame):
+    def _check_class_judgement(self, frame: InspectionFrame) -> None:
         """
         툴별 클래스 판정 (두 가지 우선순위):
 
@@ -234,7 +237,7 @@ class JudgementEngine:
     # ─────────────────────────────────────────
     # 5. 카메라별 NG 수집
     # ─────────────────────────────────────────
-    def _collect_camera_ng(self, frame: InspectionFrame):
+    def _collect_camera_ng(self, frame: InspectionFrame) -> None:
         for cf in frame.camera_frames:
             for reason in cf.ng_reasons:
                 if reason not in frame.ng_reasons:

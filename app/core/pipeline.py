@@ -183,7 +183,7 @@ class InspectionPipeline(QObject):
             self.error.emit(str(e))
             return False
 
-    def shutdown(self):
+    def shutdown(self) -> None:
         self._running = False
         if self._cam_manager:
             self._cam_manager.close_all()
@@ -400,7 +400,7 @@ class InspectionPipeline(QObject):
     # ─────────────────────────────────────────
     # 분류 학습용 크롭 저장
     # ─────────────────────────────────────────
-    def _save_crops_for_tool(self, image, tool, cam_index: int, detections: list):
+    def _save_crops_for_tool(self, image, tool, cam_index: int, detections: list) -> None:
         """검출 박스 중심 기준 tool.crop_offset 영역을 잘라
         <root>/cam{N}/{class}/{option}_{ts}.png 로 저장."""
         import os
@@ -508,7 +508,7 @@ class InspectionPipeline(QObject):
     # ─────────────────────────────────────────
     # 차종 자동 식별
     # ─────────────────────────────────────────
-    def _save_id_images_only(self, images: list):
+    def _save_id_images_only(self, images: list) -> None:
         """차종 미식별 시 ID 카메라 이미지만 파일로 저장 (검사 결과 없음)."""
         try:
             img = images[self.id_camera_index]
@@ -568,7 +568,7 @@ class InspectionPipeline(QObject):
 
         return ""
 
-    def _reload_for_vt(self, vt_id: str):
+    def _reload_for_vt(self, vt_id: str) -> None:
         """
         카메라를 닫지 않고 차종만 교체한다.
         AdapterRegistry에 미리 로드된 어댑터를 재사용하므로 빠르다.
@@ -598,7 +598,7 @@ class InspectionPipeline(QObject):
     # ─────────────────────────────────────────
     # 레시피 교체 (런타임)
     # ─────────────────────────────────────────
-    def reload_recipe(self, new_recipe: Recipe, vt_id: str = ""):
+    def reload_recipe(self, new_recipe: Recipe, vt_id: str = "") -> None:
         self.shutdown()
         self.recipe = new_recipe
         if vt_id:
