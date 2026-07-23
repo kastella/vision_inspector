@@ -154,10 +154,21 @@ def parse_vs08(payload: bytes) -> dict:
 
 
 def parse_vs06(payload: bytes) -> dict:
-    """VS06 이미지 응답 파싱."""
-    parts = payload.split(b"\x00")
-    filename    = parts[0].decode("ascii", errors="replace") if parts else ""
-    packet_size = int.from_bytes(parts[1][:4], "little") if len(parts) > 1 and len(parts[1]) >= 4 else 0
+    """VS06 이미지 응답 파싱 — 전문 = 파일명 + b"\\x00" + 패킷크기(uint32 LE).
+
+    주의: 크기 필드는 널바이트를 포함할 수 있으므로(예: 1000 → e8 03 00 00)
+    payload 를 널로 split 하면 안 된다. 첫 널까지만 파일명으로 보고,
+    그 다음 4바이트를 고정 오프셋으로 읽는다.
+    """
+    sep = payload.find(b"\x00")
+    if sep < 0:   # 구분자가 없으면 전체를 파일명으로 간주
+        return {"filename": payload.decode("ascii", errors="replace"),
+                "packet_size": 0}
+
+    filename   = payload[:sep].decode("ascii", errors="replace")
+    size_bytes = payload[sep + 1:sep + 1 + 4]
+    packet_size = (int.from_bytes(size_bytes, "little")
+                   if len(size_bytes) == 4 else 0)
     return {"filename": filename, "packet_size": packet_size}
 
 

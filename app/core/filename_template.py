@@ -44,6 +44,16 @@ _TOKEN_REGEX: dict[str, str] = {
     "options":    r"[^/\\]*?",
 }
 
+# 빈 문자열로 렌더될 수 있는 토큰.
+# sanitize() 가 연속 언더바를 하나로 합치므로 "A_{options}_OK" 에서 options 가
+# 비면 "A_OK" 가 된다. 역파싱하려면 '토큰 + 뒤 구분자'를 통째로 선택적으로
+# 취급해야 한다. (아래 pattern_to_regex 참조)
+_EMPTYABLE_TOKENS = {"options"}
+# 위 처리에서 쓰는 '비어있지 않은' 형태 (lazy — 뒤 구분자를 만나면 멈춘다)
+_TOKEN_REGEX_NONEMPTY: dict[str, str] = {"options": r"[^/\\]+?"}
+# 토큰 앞뒤에서 구분자로 인정하는 문자
+_SEPARATORS = ("_", "-")
+
 _TOKEN_RE = re.compile(r"\{([a-zA-Z_]+)\}")
 # Windows + POSIX 모두에서 금지되는 문자
 _INVALID_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -147,20 +157,41 @@ def pattern_to_regex(pattern: str, exts: tuple[str, ...] = ("jpg", "jpeg", "png"
     parts = re.split(r"(\{[a-zA-Z_]+\})", pattern or "")
     out: list[str] = []
     seen: set[str] = set()
-    for p in parts:
-        if p.startswith("{") and p.endswith("}"):
-            tok = p[1:-1]
-            tok_re = _TOKEN_REGEX.get(tok)
-            if tok_re is None:
-                out.append(re.escape(p))
-                continue
-            if tok in seen:
-                out.append(f"(?:{tok_re})")
-            else:
-                out.append(f"(?P<{tok}>{tok_re})")
-                seen.add(tok)
-        else:
+    i = 0
+    while i < len(parts):
+        p = parts[i]
+        if not (p.startswith("{") and p.endswith("}")):
             out.append(re.escape(p))
+            i += 1
+            continue
+
+        tok = p[1:-1]
+        tok_re = _TOKEN_REGEX.get(tok)
+        if tok_re is None:
+            out.append(re.escape(p))
+            i += 1
+            continue
+
+        # 빈 값이 될 수 있는 토큰이고 바로 뒤에 구분자가 오면
+        # '토큰+구분자'를 하나의 선택적 그룹으로 만든다.
+        # (렌더 시 값이 비면 구분자까지 사라지기 때문)
+        nxt = parts[i + 1] if i + 1 < len(parts) else ""
+        if (tok in _EMPTYABLE_TOKENS and tok not in seen
+                and nxt[:1] in _SEPARATORS):
+            body = _TOKEN_REGEX_NONEMPTY.get(tok, tok_re)
+            out.append(f"(?:(?P<{tok}>{body}){re.escape(nxt[0])})?")
+            seen.add(tok)
+            parts[i + 1] = nxt[1:]      # 그룹이 소비한 구분자는 제거
+            i += 1
+            continue
+
+        if tok in seen:
+            out.append(f"(?:{tok_re})")
+        else:
+            out.append(f"(?P<{tok}>{tok_re})")
+            seen.add(tok)
+        i += 1
+
     ext_group = "|".join(re.escape(e) for e in exts)
     return re.compile("^" + "".join(out) + rf"\.(?:{ext_group})$", re.IGNORECASE)
 
